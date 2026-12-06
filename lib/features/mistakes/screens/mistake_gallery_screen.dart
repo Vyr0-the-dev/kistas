@@ -693,6 +693,7 @@ void _openItemFullScreen(BuildContext context, _VaultPhotoItem item) {
           onPressed: () => showGeminiQuestionSolverSheet(
             viewerContext,
             imagePath: activePath,
+            allImagePaths: item.allImagePaths,
             subject: item.subject,
             topic: item.topic,
             bookName: item.bookName,
@@ -1168,13 +1169,14 @@ class _QuestionPhotoDetailScreenState
                 onPressed: () => showGeminiQuestionSolverSheet(
                   context,
                   imagePath: _item.imagePath,
+                  allImagePaths: _item.allImagePaths,
                   subject: _item.subject,
                   topic: _item.topic,
                   bookName: _item.bookName,
                   note: _item.note,
                 ),
                 icon: const Icon(Icons.auto_awesome_rounded),
-                label: const Text('Gemini ile Çöz (Görselli + Türkçe Prompt)'),
+                label: const Text('Gemini\'a Gönder ve Çözdür'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: colors.primary,
                   foregroundColor: colors.onPrimary,

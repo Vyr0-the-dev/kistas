@@ -181,6 +181,7 @@ class _MistakeSolveScreenState extends State<MistakeSolveScreen> {
                                         showGeminiQuestionSolverSheet(
                                       context,
                                       imagePath: item.primaryImagePath,
+                                      allImagePaths: item.imagePaths,
                                       subject: item.subject,
                                       topic: item.topic,
                                       bookName: item.bookName,
@@ -321,13 +322,14 @@ class _MistakeSolveScreenState extends State<MistakeSolveScreen> {
               onPressed: () => showGeminiQuestionSolverSheet(
                 context,
                 imagePath: item.primaryImagePath,
+                allImagePaths: item.imagePaths,
                 subject: item.subject,
                 topic: item.topic,
                 bookName: item.bookName,
                 note: item.note,
               ),
               icon: Icon(Icons.auto_awesome_rounded, color: colors.primary),
-              label: const Text('Gemini ile Çöz'),
+              label: const Text('Gemini\'a Gönder ve Çözdür'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: colors.textPrimary,
                 side: BorderSide(color: colors.primary.withValues(alpha: 0.5)),
@@ -548,6 +550,7 @@ class _SolveQuestionCard extends StatelessWidget {
                       onPressed: () => showGeminiQuestionSolverSheet(
                         viewerContext,
                         imagePath: item.imagePaths[activeIndex],
+                        allImagePaths: item.imagePaths,
                         subject: item.subject,
                         topic: item.topic,
                         bookName: item.bookName,

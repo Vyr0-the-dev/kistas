@@ -2,42 +2,38 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
-import '../../../core/repositories/app_repository.dart';
-import '../../../core/services/gemini_client.dart';
 import '../../../core/services/gemini_share_service.dart';
 import '../../../core/services/question_prompt_builder.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/subject_colors.dart';
-import '../../../core/widgets/ai_loading_dialog.dart';
 import '../../../core/widgets/full_screen_photo_viewer.dart';
-import '../../../core/widgets/glass_panel.dart';
 import '../../../core/widgets/in_app_notice.dart';
 
 Future<void> showGeminiQuestionSolverSheet(
   BuildContext context, {
   required String imagePath,
+  List<String>? allImagePaths,
   required String subject,
   required String topic,
   String bookName = '',
   String note = '',
-  GeminiClient? geminiClient,
 }) {
+  final resolvedAll = (allImagePaths == null || allImagePaths.isEmpty)
+      ? [imagePath]
+      : allImagePaths;
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (sheetContext) => _GeminiQuestionSolverSheet(
+    builder: (_) => _GeminiQuestionSolverSheet(
       imagePath: imagePath,
+      allImagePaths: resolvedAll,
       subject: subject,
       topic: topic,
       bookName: bookName,
       note: note,
-      geminiClient: geminiClient,
     ),
   );
 }
@@ -45,19 +41,19 @@ Future<void> showGeminiQuestionSolverSheet(
 class _GeminiQuestionSolverSheet extends StatefulWidget {
   const _GeminiQuestionSolverSheet({
     required this.imagePath,
+    required this.allImagePaths,
     required this.subject,
     required this.topic,
     required this.bookName,
     required this.note,
-    this.geminiClient,
   });
 
   final String imagePath;
+  final List<String> allImagePaths;
   final String subject;
   final String topic;
   final String bookName;
   final String note;
-  final GeminiClient? geminiClient;
 
   @override
   State<_GeminiQuestionSolverSheet> createState() =>
@@ -71,6 +67,7 @@ class _GeminiQuestionSolverSheetState
   final TextEditingController _promptController = TextEditingController();
   bool _promptExpanded = false;
   bool _userEditedPrompt = false;
+  bool _sendAllPhotos = false;
   bool _isSending = false;
 
   late final QuestionDomain _domain;
@@ -108,34 +105,45 @@ class _GeminiQuestionSolverSheetState
 
   String get _effectivePrompt => _promptController.text.trim();
 
+  List<String> get _selectedPaths =>
+      _sendAllPhotos && widget.allImagePaths.length > 1
+          ? widget.allImagePaths
+          : [widget.imagePath];
+
   Future<void> _copyPrompt() async {
     await Clipboard.setData(ClipboardData(text: _effectivePrompt));
     if (!mounted) return;
     InAppNotice.show(context, 'Türkçe çözüm promptu panoya kopyalandı.');
   }
 
-  Future<void> _sendToGeminiApp() async {
+  Future<void> _sendToGemini({bool forceSystemChooser = false}) async {
     if (_isSending) return;
     setState(() => _isSending = true);
     try {
-      final file = File(widget.imagePath);
-      if (!await file.exists()) {
+      final existingPaths = <String>[];
+      for (final path in _selectedPaths) {
+        if (await File(path).exists()) {
+          existingPaths.add(path);
+        }
+      }
+      if (existingPaths.isEmpty) {
         if (mounted) {
           InAppNotice.show(context, 'Soru fotoğrafı cihazda bulunamadı.');
         }
         return;
       }
 
-      final result = await GeminiShareService.sendPhotoAndPromptToGemini(
-        imagePath: widget.imagePath,
+      final result = await GeminiShareService.sendPhotosAndPromptToGemini(
+        imagePaths: existingPaths,
         prompt: _effectivePrompt,
         subject: '${widget.subject} • ${widget.topic}',
+        forceSystemShareSheet: forceSystemChooser,
       );
       if (!mounted) return;
       if (result.launchedGeminiDirectly) {
         InAppNotice.show(
           context,
-          'Gemini açıldı. Prompt panoya da kopyalandı (gerekirse yapıştır).',
+          'Gemini açıldı. Prompt panoya da kopyalandı — kutu boşsa tek dokunuşla yapıştır.',
         );
       } else {
         InAppNotice.show(
@@ -152,93 +160,12 @@ class _GeminiQuestionSolverSheetState
     }
   }
 
-  Future<void> _solveInApp() async {
-    if (_isSending) return;
-    final repository = AppRepositoryScope.of(context);
-    final apiKey = repository.geminiApiKey.value.trim();
-    if (apiKey.isEmpty) {
-      InAppNotice.show(
-        context,
-        'Uygulama içi çözüm için Profil > AI Asistanı bölümünden Gemini API anahtarı ekle veya Gemini Uygulamasına Gönder.',
-      );
-      return;
-    }
-
-    final file = File(widget.imagePath);
-    if (!await file.exists()) {
-      if (mounted) {
-        InAppNotice.show(context, 'Soru fotoğrafı cihazda bulunamadı.');
-      }
-      return;
-    }
-    if (!mounted) return;
-
-    setState(() => _isSending = true);
-    final rootNavigator = Navigator.of(context, rootNavigator: true);
-    final loadingMessage = _style.requestsAnnotatedImages
-        ? 'Gemini soruyu inceliyor ve görselli adım adım çözümü hazırlıyor...'
-        : 'Gemini soruyu adım adım çözüyor...';
-
-    AiLoadingDialog.show<void>(context, status: loadingMessage);
-    var loadingClosed = false;
-    void closeLoading() {
-      if (!loadingClosed && rootNavigator.canPop()) {
-        loadingClosed = true;
-        rootNavigator.pop();
-      }
-    }
-
-    try {
-      final bytes = await file.readAsBytes();
-      final mimeType = GeminiClient.detectMimeType(widget.imagePath, bytes);
-      final client = widget.geminiClient ?? GeminiClient();
-      final response = await client.solveQuestionWithImage(
-        apiKey: apiKey,
-        imageBytes: bytes,
-        mimeType: mimeType,
-        prompt: _effectivePrompt,
-        preferredModel: repository.geminiModel.value,
-        requestAnnotatedImages: _style.requestsAnnotatedImages,
-      );
-      await repository.incrementAiRequestCount();
-      closeLoading();
-
-      if (!mounted) return;
-      final promptSnapshot = _effectivePrompt;
-      final navigator = Navigator.of(context);
-      navigator.pop();
-      await navigator.push(
-        MaterialPageRoute<void>(
-          builder: (_) => GeminiSolutionScreen(
-            imagePath: widget.imagePath,
-            subject: widget.subject,
-            topic: widget.topic,
-            bookName: widget.bookName,
-            promptUsed: promptSnapshot,
-            response: response,
-          ),
-        ),
-      );
-    } catch (e) {
-      closeLoading();
-      if (mounted) {
-        InAppNotice.show(
-          context,
-          'Uygulama içi çözüm alınamadı ($e). Fotoğrafı doğrudan Gemini uygulamasına gönderebilirsin.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSending = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final subjectStyle = SubjectColors.of(widget.subject, isDark: colors.isDark);
-    final repository = AppRepositoryScope.of(context);
-    final hasApiKey = repository.geminiApiKey.value.trim().isNotEmpty;
     final domainText = QuestionPromptBuilder.domainLabel(_domain);
+    final hasMultiplePhotos = widget.allImagePaths.length > 1;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Container(
@@ -270,7 +197,10 @@ class _GeminiQuestionSolverSheetState
                   GestureDetector(
                     onTap: () => FullScreenPhotoViewer.openFiles(
                       context,
-                      paths: [widget.imagePath],
+                      paths: widget.allImagePaths,
+                      initialIndex: widget.allImagePaths
+                          .indexOf(widget.imagePath)
+                          .clamp(0, widget.allImagePaths.length - 1),
                       title: widget.topic.isEmpty ? widget.subject : widget.topic,
                     ),
                     child: Stack(
@@ -440,7 +370,45 @@ class _GeminiQuestionSolverSheetState
                   height: 1.35,
                 ),
               ),
-              const SizedBox(height: 14),
+              if (hasMultiplePhotos) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.subtleFill,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.photo_library_outlined,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Kayıttaki tüm fotoğrafları gönder (${widget.allImagePaths.length})',
+                          style: TextStyle(
+                            color: colors.textPrimary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Switch.adaptive(
+                        value: _sendAllPhotos,
+                        onChanged: (v) => setState(() => _sendAllPhotos = v),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
               TextField(
                 controller: _extraNoteController,
                 onChanged: (_) => setState(() => _rebuildPrompt()),
@@ -563,499 +531,73 @@ class _GeminiQuestionSolverSheetState
               ),
               const SizedBox(height: 16),
               ElevatedButton.icon(
-                onPressed: _isSending ? null : _sendToGeminiApp,
+                onPressed: _isSending ? null : () => _sendToGemini(),
                 icon: const Icon(Icons.auto_awesome_rounded),
-                label: const Text('Gemini Uygulamasına Gönder'),
+                label: Text(
+                  _sendAllPhotos && hasMultiplePhotos
+                      ? 'Gemini Uygulamasına Gönder (${widget.allImagePaths.length} Foto)'
+                      : 'Gemini Uygulamasına Gönder',
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: colors.primary,
                   foregroundColor: colors.onPrimary,
-                  minimumSize: const Size.fromHeight(50),
+                  minimumSize: const Size.fromHeight(52),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
               ),
+              const SizedBox(height: 8),
+              Text(
+                'Fotoğraf doğrudan Gemini uygulamasına aktarılır; Türkçe prompt hem metin olarak gönderilir hem de tek dokunuşla yapıştırabilmen için panoya kopyalanır.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: colors.textMuted,
+                  fontSize: 11.5,
+                  height: 1.35,
+                ),
+              ),
               const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: _isSending ? null : _solveInApp,
-                icon: Icon(
-                  Icons.bolt_rounded,
-                  color: hasApiKey ? colors.primary : colors.textMuted,
-                ),
-                label: Text(
-                  hasApiKey
-                      ? 'Uygulama İçinde Çöz (API • Görselli)'
-                      : 'Uygulama İçinde Çöz (API Anahtarı Gerekli)',
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor:
-                      hasApiKey ? colors.textPrimary : colors.textSecondary,
-                  side: BorderSide(
-                    color: hasApiKey ? colors.primary : colors.border,
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _copyPrompt,
+                      icon: const Icon(Icons.copy_rounded, size: 17),
+                      label: const Text('Promptu Kopyala'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: colors.textPrimary,
+                        side: BorderSide(color: colors.border),
+                        minimumSize: const Size.fromHeight(44),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
                   ),
-                  minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _isSending
+                          ? null
+                          : () => _sendToGemini(forceSystemChooser: true),
+                      icon: const Icon(Icons.share_outlined, size: 17),
+                      label: const Text('Diğer Uygulamalar'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: colors.textPrimary,
+                        side: BorderSide(color: colors.border),
+                        minimumSize: const Size.fromHeight(44),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class GeminiSolutionScreen extends StatelessWidget {
-  const GeminiSolutionScreen({
-    super.key,
-    required this.imagePath,
-    required this.subject,
-    required this.topic,
-    required this.bookName,
-    required this.promptUsed,
-    required this.response,
-  });
-
-  final String imagePath;
-  final String subject;
-  final String topic;
-  final String bookName;
-  final String promptUsed;
-  final GeminiMultimodalResponse response;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final generatedImages = response.images;
-    final generatedViewerItems = <PhotoViewerItem>[
-      for (var i = 0; i < generatedImages.length; i++)
-        PhotoViewerItem.memory(
-          generatedImages[i],
-          caption: 'Gemini Çözüm Görseli ${i + 1} • $topic',
-          heroTag: 'gemini_step_img_$i',
-        ),
-    ];
-
-    var imageIndexCounter = 0;
-
-    return Scaffold(
-      backgroundColor: colors.background,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        title: const Text('Gemini Soru Çözümü'),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            tooltip: 'Çözümü Kopyala',
-            icon: const Icon(Icons.copy_rounded),
-            onPressed: () async {
-              final text = response.combinedText;
-              if (text.isEmpty) return;
-              await Clipboard.setData(ClipboardData(text: text));
-              if (context.mounted) {
-                InAppNotice.show(context, 'Çözüm metni panoya kopyalandı.');
-              }
-            },
-          ),
-          IconButton(
-            tooltip: 'Gemini Uygulamasına Gönder',
-            icon: const Icon(Icons.open_in_new_rounded),
-            onPressed: () async {
-              await GeminiShareService.sendPhotoAndPromptToGemini(
-                imagePath: imagePath,
-                prompt: promptUsed,
-                subject: '$subject • $topic',
-              );
-              if (context.mounted) {
-                InAppNotice.show(
-                  context,
-                  'Fotoğraf ve prompt Gemini paylaşımına aktarıldı.',
-                );
-              }
-            },
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-        children: [
-          GlassPanel(
-            padding: const EdgeInsets.all(14),
-            radius: BorderRadius.circular(20),
-            child: Row(
-              children: [
-                GestureDetector(
-                  onTap: () => FullScreenPhotoViewer.openFiles(
-                    context,
-                    paths: [imagePath],
-                    title: topic.isEmpty ? subject : topic,
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: SizedBox(
-                      width: 64,
-                      height: 64,
-                      child: Image.file(
-                        File(imagePath),
-                        fit: BoxFit.cover,
-                        cacheWidth: 220,
-                        errorBuilder: (_, _, _) => Container(
-                          color: colors.subtleFill,
-                          child: Icon(
-                            Icons.broken_image_outlined,
-                            color: colors.textMuted,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        topic.isEmpty ? subject : '$subject • $topic',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: colors.textPrimary,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 14.5,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          _BadgePill(
-                            icon: response.usedImageOutput
-                                ? Icons.draw_rounded
-                                : Icons.auto_awesome,
-                            label: response.usedImageOutput
-                                ? '${generatedImages.length} Çözüm Görseli'
-                                : response.modelUsed,
-                            color: colors.primary,
-                          ),
-                          if (bookName.isNotEmpty)
-                            _BadgePill(
-                              icon: Icons.menu_book_outlined,
-                              label: bookName,
-                              color: colors.textSecondary,
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (response.fallbackNote != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: colors.warning.withValues(alpha: colors.isDark ? 0.14 : 0.10),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: colors.warning.withValues(alpha: 0.35),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    response.fallbackNote!,
-                    style: TextStyle(
-                      color: colors.textPrimary,
-                      fontSize: 12.5,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton.icon(
-                    onPressed: () async {
-                      await GeminiShareService.sendPhotoAndPromptToGemini(
-                        imagePath: imagePath,
-                        prompt: promptUsed,
-                        subject: '$subject • $topic',
-                      );
-                    },
-                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                    label: const Text('Gemini Uygulamasında Görselli Çöz'),
-                    style: TextButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 14),
-          for (final part in response.parts)
-            if (part.isImage)
-              _SolutionImageCard(
-                bytes: part.imageBytes!,
-                stepNumber: ++imageIndexCounter,
-                onTapFullScreen: () => FullScreenPhotoViewer.open(
-                  context,
-                  items: generatedViewerItems,
-                  initialIndex: (imageIndexCounter - 1).clamp(
-                    0,
-                    generatedViewerItems.length - 1,
-                  ),
-                  title: 'Gemini Çözüm Görselleri',
-                ),
-                onShareImage: () => _shareGeneratedImage(
-                  context,
-                  part.imageBytes!,
-                  part.mimeType ?? 'image/png',
-                  imageIndexCounter,
-                ),
-              )
-            else if (part.text != null && part.text!.trim().isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: GlassPanel(
-                  padding: const EdgeInsets.all(16),
-                  radius: BorderRadius.circular(20),
-                  child: MarkdownBody(
-                    data: part.text!,
-                    selectable: true,
-                    styleSheet: MarkdownStyleSheet(
-                      p: TextStyle(
-                        color: colors.textPrimary,
-                        fontSize: 14.5,
-                        height: 1.55,
-                      ),
-                      h1: TextStyle(
-                        color: colors.textPrimary,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                      ),
-                      h2: TextStyle(
-                        color: colors.textPrimary,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                      ),
-                      h3: TextStyle(
-                        color: colors.textPrimary,
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      strong: TextStyle(
-                        color: colors.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      listBullet: TextStyle(color: colors.primary),
-                      blockquote: TextStyle(color: colors.textSecondary),
-                      blockquoteDecoration: BoxDecoration(
-                        color: colors.subtleFill,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border(
-                          left: BorderSide(color: colors.primary, width: 3.5),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _shareGeneratedImage(
-    BuildContext context,
-    Uint8List bytes,
-    String mimeType,
-    int stepNumber,
-  ) async {
-    try {
-      final dir = await getTemporaryDirectory();
-      final ext = mimeType.contains('jpeg') ? 'jpg' : 'png';
-      final file = File(
-        '${dir.path}/gemini_solution_${DateTime.now().millisecondsSinceEpoch}_$stepNumber.$ext',
-      );
-      await file.writeAsBytes(bytes, flush: true);
-      await Share.shareXFiles(
-        [XFile(file.path)],
-        text: '$subject • $topic — Gemini Çözüm Adımı $stepNumber',
-      );
-    } catch (e) {
-      if (context.mounted) {
-        InAppNotice.show(context, 'Görsel paylaşılamadı: $e');
-      }
-    }
-  }
-}
-
-class _SolutionImageCard extends StatelessWidget {
-  const _SolutionImageCard({
-    required this.bytes,
-    required this.stepNumber,
-    required this.onTapFullScreen,
-    required this.onShareImage,
-  });
-
-  final Uint8List bytes;
-  final int stepNumber;
-  final VoidCallback onTapFullScreen;
-  final VoidCallback onShareImage;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: GlassPanel(
-        padding: EdgeInsets.zero,
-        radius: BorderRadius.circular(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 8, 8),
-              child: Row(
-                children: [
-                  Icon(Icons.draw_rounded, size: 17, color: colors.primary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Çözüm Görseli $stepNumber',
-                      style: TextStyle(
-                        color: colors.textPrimary,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13.5,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Görseli Paylaş',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onShareImage,
-                    icon: Icon(
-                      Icons.share_outlined,
-                      size: 18,
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Tam Ekran',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onTapFullScreen,
-                    icon: Icon(
-                      Icons.fullscreen_rounded,
-                      size: 20,
-                      color: colors.primary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            GestureDetector(
-              onTap: onTapFullScreen,
-              child: ClipRRect(
-                borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(20),
-                ),
-                child: Stack(
-                  children: [
-                    Hero(
-                      tag: 'gemini_step_img_${stepNumber - 1}',
-                      child: Image.memory(
-                        bytes,
-                        fit: BoxFit.contain,
-                        width: double.infinity,
-                      ),
-                    ),
-                    Positioned(
-                      right: 10,
-                      bottom: 10,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.68),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.fullscreen_rounded,
-                              color: Colors.white,
-                              size: 15,
-                            ),
-                            SizedBox(width: 4),
-                            Text(
-                              'Tam Ekran',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BadgePill extends StatelessWidget {
-  const _BadgePill({
-    required this.icon,
-    required this.label,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: color),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: color,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

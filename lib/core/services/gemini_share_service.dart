@@ -20,11 +20,18 @@ class GeminiShareService {
   static const MethodChannel _channel =
       MethodChannel('com.example.app/gemini_share');
 
-  static Future<GeminiShareResult> sendPhotoAndPromptToGemini({
-    required String imagePath,
+  static Future<GeminiShareResult> sendPhotosAndPromptToGemini({
+    required List<String> imagePaths,
     required String prompt,
     String? subject,
+    bool forceSystemShareSheet = false,
   }) async {
+    final validPaths =
+        imagePaths.where((p) => p.trim().isNotEmpty).toList(growable: false);
+    if (validPaths.isEmpty) {
+      throw ArgumentError('Paylaşılacak fotoğraf bulunamadı.');
+    }
+
     final trimmedPrompt = prompt.trim();
     var promptCopied = false;
     if (trimmedPrompt.isNotEmpty) {
@@ -36,12 +43,13 @@ class GeminiShareService {
       }
     }
 
-    if (!kIsWeb && Platform.isAndroid) {
+    if (!forceSystemShareSheet && !kIsWeb && Platform.isAndroid) {
       try {
         final raw = await _channel.invokeMethod<dynamic>(
           'shareToGemini',
           <String, dynamic>{
-            'imagePath': imagePath,
+            'imagePath': validPaths.first,
+            'imagePaths': validPaths,
             'prompt': trimmedPrompt,
           },
         );
@@ -60,9 +68,10 @@ class GeminiShareService {
     }
 
     await Share.shareXFiles(
-      [XFile(imagePath)],
+      validPaths.map(XFile.new).toList(growable: false),
       text: trimmedPrompt,
-      subject: subject?.trim().isEmpty ?? true ? 'Kıstas Soru Çözümü' : subject,
+      subject:
+          subject?.trim().isEmpty ?? true ? 'Kıstas Soru Çözümü' : subject,
     );
 
     return GeminiShareResult(

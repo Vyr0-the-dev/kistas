@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.FileProvider
@@ -41,12 +42,18 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, GEMINI_SHARE_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "shareToGemini" -> {
-                    val imagePath = call.argument<String>("imagePath")
+                    val pathsArg = call.argument<List<String>>("imagePaths")
+                    val singlePath = call.argument<String>("imagePath")
+                    val paths = when {
+                        !pathsArg.isNullOrEmpty() -> pathsArg
+                        !singlePath.isNullOrBlank() -> listOf(singlePath)
+                        else -> emptyList()
+                    }
                     val prompt = call.argument<String>("prompt") ?: ""
-                    if (imagePath.isNullOrBlank()) {
-                        result.error("INVALID_ARGS", "imagePath is required", null)
+                    if (paths.isEmpty()) {
+                        result.error("INVALID_ARGS", "imagePaths is required", null)
                     } else {
-                        val launched = shareImageAndPromptToGemini(imagePath, prompt)
+                        val launched = shareImagesAndPromptToGemini(paths, prompt)
                         result.success(mapOf("launchedDirectly" to launched))
                     }
                 }
@@ -55,11 +62,8 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun shareImageAndPromptToGemini(imagePath: String, prompt: String): Boolean {
+    private fun shareImagesAndPromptToGemini(imagePaths: List<String>, prompt: String): Boolean {
         return try {
-            val source = File(imagePath)
-            if (!source.exists() || !source.isFile) return false
-
             val shareDir = File(cacheDir, "gemini_share").apply { mkdirs() }
             shareDir.listFiles()?.forEach { old ->
                 if (System.currentTimeMillis() - old.lastModified() > 3600_000L) {
@@ -67,39 +71,67 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-            val ext = source.extension.lowercase().takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
-            val mimeType = when (ext) {
-                "png" -> "image/png"
-                "webp" -> "image/webp"
-                else -> "image/jpeg"
+            val uris = ArrayList<Uri>()
+            var resolvedMime = "image/*"
+            val authority = "${applicationContext.packageName}.kistas.fileprovider"
+            val now = System.currentTimeMillis()
+
+            imagePaths.forEachIndexed { index, rawPath ->
+                val source = File(rawPath)
+                if (!source.exists() || !source.isFile) return@forEachIndexed
+
+                val ext = source.extension.lowercase()
+                    .takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
+                val mimeType = when (ext) {
+                    "png" -> "image/png"
+                    "webp" -> "image/webp"
+                    else -> "image/jpeg"
+                }
+                if (uris.isEmpty()) {
+                    resolvedMime = mimeType
+                } else if (resolvedMime != mimeType) {
+                    resolvedMime = "image/*"
+                }
+
+                val staged = File(shareDir, "question_${now}_$index.$ext")
+                source.copyTo(staged, overwrite = true)
+                uris.add(FileProvider.getUriForFile(this, authority, staged))
             }
 
-            val staged = File(shareDir, "question_${System.currentTimeMillis()}.$ext")
-            source.copyTo(staged, overwrite = true)
+            if (uris.isEmpty()) return false
 
-            val uri = FileProvider.getUriForFile(
-                this,
-                "${applicationContext.packageName}.kistas.fileprovider",
-                staged
-            )
+            val clip = ClipData.newUri(contentResolver, "question_photo", uris.first())
+            for (i in 1 until uris.size) {
+                clip.addItem(ClipData.Item(uris[i]))
+            }
 
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
+            val intent = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = resolvedMime
+                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                }
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "image/*"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                }
+            }.apply {
                 if (prompt.isNotBlank()) {
                     putExtra(Intent.EXTRA_TEXT, prompt)
                 }
-                clipData = ClipData.newRawUri("question_photo", uri)
+                clipData = clip
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 setPackage(GEMINI_PACKAGE)
             }
 
             val resolved = packageManager.resolveActivity(intent, 0) ?: return false
-            grantUriPermission(
-                resolved.activityInfo.packageName,
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
+            for (uri in uris) {
+                grantUriPermission(
+                    resolved.activityInfo.packageName,
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
             startActivity(intent)
             true
         } catch (e: Exception) {
