@@ -14,6 +14,7 @@ import 'package:kistas/core/widgets/full_screen_photo_viewer.dart';
 import 'package:kistas/core/widgets/glass_panel.dart';
 import 'package:kistas/core/widgets/in_app_notice.dart';
 import 'package:kistas/features/questions/screens/entry_wizard_screen.dart';
+import '../widgets/booklet_export_sheet.dart';
 import '../widgets/gemini_question_solver_sheet.dart';
 import '../widgets/starred_question_sheet.dart';
 import 'mistake_solve_screen.dart';
@@ -93,6 +94,22 @@ class _MistakeGalleryScreenState extends State<MistakeGalleryScreen> {
                       },
                     ),
                     actions: [
+                      if (mistakeItems.isNotEmpty || starredItems.isNotEmpty)
+                        IconButton(
+                          tooltip: 'PDF Kitapçık Oluştur',
+                          icon: Icon(
+                            Icons.picture_as_pdf_outlined,
+                            color: colors.primary,
+                          ),
+                          onPressed: () => showQuestionBookletPdfSheet(
+                            context,
+                            initialSource:
+                                _activeTab == MistakeVaultTab.starred
+                                    ? BookletSourceFilter.starredOnly
+                                    : BookletSourceFilter.unsolvedMistakes,
+                            initialTopic: _selectedTopic,
+                          ),
+                        ),
                       IconButton(
                         tooltip: _activeTab == MistakeVaultTab.mistakes
                             ? 'Hata Çöz Modu'
