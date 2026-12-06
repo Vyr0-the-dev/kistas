@@ -16,6 +16,7 @@ import '../models/exam_profile.dart';
 import '../models/flashcard.dart';
 import '../models/mock_exam.dart';
 import '../models/question_entry.dart';
+import '../models/starred_question.dart';
 import '../models/study_schedule_block.dart';
 import '../models/topic_summary.dart';
 
@@ -42,6 +43,8 @@ const _flashcardProgressKey = 'flashcard_progress_v1';
 const _mockExamMetaKey = 'mock_exam_meta_v1';
 const _userNameKey = 'user_name_v1';
 const _catalogInitializedKey = 'catalog_initialized_v2';
+const _starredQuestionsKey = 'starred_questions_v1';
+const _starredMistakeKeysKey = 'starred_mistake_keys_v1';
 
 class AppRepository {
   static int _customTopicSeq = 0;
@@ -55,6 +58,8 @@ class AppRepository {
         customTopics = ValueNotifier<Map<String, TopicSummary>>({}),
         examProfiles = ValueNotifier<List<ExamProfile>>([]),
         weeklySchedule = ValueNotifier<List<StudyScheduleBlock>>([]),
+        starredQuestions = ValueNotifier<List<StarredQuestion>>([]),
+        starredMistakeKeys = ValueNotifier<Set<String>>({}),
         userName = ValueNotifier<String>(''),
         dailyGoal = ValueNotifier<int>(50),
         aiRequestCountToday = ValueNotifier<int>(0),
@@ -88,6 +93,8 @@ class AppRepository {
   final ValueNotifier<Map<String, TopicSummary>> customTopics;
   final ValueNotifier<List<ExamProfile>> examProfiles;
   final ValueNotifier<List<StudyScheduleBlock>> weeklySchedule;
+  final ValueNotifier<List<StarredQuestion>> starredQuestions;
+  final ValueNotifier<Set<String>> starredMistakeKeys;
   final ValueNotifier<String> userName;
   final ValueNotifier<int> dailyGoal;
   final ValueNotifier<int> aiRequestCountToday;
@@ -720,12 +727,104 @@ class AppRepository {
 
   Future<void> deleteQuestionEntry(String id) async {
     await _db.deleteQuestion(id);
+    await _removeStarredMistakeKeysForEntry(id);
     await _refreshQuestions();
   }
 
   Future<void> _refreshQuestions() async {
     final entities = await _db.getAllQuestions();
     questionEntries.value = entities.map(_mapFromQuestionEntity).toList();
+  }
+
+  // --- YILDIZLI KASA (STARRED VAULT) ---
+
+  static String mistakePhotoKey(String entryId, String imagePath) =>
+      '$entryId::$imagePath';
+
+  bool isMistakePhotoStarred(String entryId, String imagePath) {
+    return starredMistakeKeys.value.contains(mistakePhotoKey(entryId, imagePath));
+  }
+
+  Future<bool> toggleMistakePhotoStar(String entryId, String imagePath) async {
+    final nextState = !isMistakePhotoStarred(entryId, imagePath);
+    await setMistakePhotoStarred(entryId, imagePath, nextState);
+    return nextState;
+  }
+
+  Future<void> setMistakePhotoStarred(
+    String entryId,
+    String imagePath,
+    bool starred,
+  ) async {
+    final key = mistakePhotoKey(entryId, imagePath);
+    final next = Set<String>.from(starredMistakeKeys.value);
+    if (starred) {
+      next.add(key);
+    } else {
+      next.remove(key);
+    }
+    await _saveStarredMistakeKeys(next);
+  }
+
+  Future<void> _removeStarredMistakeKeysForEntry(String entryId) async {
+    final prefix = '$entryId::';
+    final current = starredMistakeKeys.value;
+    if (!current.any((k) => k.startsWith(prefix))) return;
+    final next = Set<String>.from(current)
+      ..removeWhere((k) => k.startsWith(prefix));
+    await _saveStarredMistakeKeys(next);
+  }
+
+  Future<void> addStarredQuestion(StarredQuestion item) async {
+    final next = [
+      item,
+      ...starredQuestions.value.where((e) => e.id != item.id),
+    ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    await _saveStarredQuestions(next);
+  }
+
+  Future<void> updateStarredQuestion(StarredQuestion item) async {
+    final next = starredQuestions.value
+        .map((e) => e.id == item.id ? item : e)
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    await _saveStarredQuestions(next);
+  }
+
+  Future<void> deleteStarredQuestion(String id) async {
+    final next = starredQuestions.value.where((e) => e.id != id).toList();
+    await _saveStarredQuestions(next);
+  }
+
+  int get totalStarredPhotoCount {
+    var count = 0;
+    for (final q in starredQuestions.value) {
+      count += q.imagePaths.length;
+    }
+    final keys = starredMistakeKeys.value;
+    if (keys.isNotEmpty) {
+      for (final entry in questionEntries.value) {
+        for (final path in entry.imagePaths) {
+          if (keys.contains(mistakePhotoKey(entry.id, path))) {
+            count += 1;
+          }
+        }
+      }
+    }
+    return count;
+  }
+
+  Future<void> _saveStarredQuestions(List<StarredQuestion> items) async {
+    starredQuestions.value = items;
+    await _prefs.setString(
+      _starredQuestionsKey,
+      jsonEncode(items.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<void> _saveStarredMistakeKeys(Set<String> keys) async {
+    starredMistakeKeys.value = keys;
+    await _prefs.setStringList(_starredMistakeKeysKey, keys.toList()..sort());
   }
 
   // --- MOCK EXAMS ---
@@ -817,6 +916,9 @@ class AppRepository {
       'userTopics': userTopics.value.map((e) => e.toJson()).toList(),
       'examProfiles': examProfiles.value.map((e) => e.toJson()).toList(),
       'weeklySchedule': weeklySchedule.value.map((e) => e.toJson()).toList(),
+      'starredQuestions':
+          starredQuestions.value.map((e) => e.toJson()).toList(),
+      'starredMistakeKeys': starredMistakeKeys.value.toList()..sort(),
       'userName': userName.value,
       'notifications': notifications.value.map((e) => e.toJson()).toList(),
       'aiGoalTargets': aiGoalTargets.value,
@@ -914,6 +1016,25 @@ class AppRepository {
           .map(StudyScheduleBlock.fromJson)
           .toList();
       await replaceWeeklySchedule(importedBlocks);
+    }
+
+    final starredRaw = data['starredQuestions'];
+    if (starredRaw is List) {
+      final importedStarred = starredRaw
+          .whereType<Map<String, dynamic>>()
+          .map(StarredQuestion.fromJson)
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      await _saveStarredQuestions(importedStarred);
+    }
+
+    final starredKeysRaw = data['starredMistakeKeys'];
+    if (starredKeysRaw is List) {
+      final importedKeys = starredKeysRaw
+          .whereType<String>()
+          .where((k) => k.trim().isNotEmpty)
+          .toSet();
+      await _saveStarredMistakeKeys(importedKeys);
     }
 
     final importedName = data['userName'];
@@ -1017,6 +1138,8 @@ class AppRepository {
     await _prefs.remove(_mockExamMetaKey);
     await _prefs.remove(_weeklyScheduleKey);
     await _prefs.remove(_examProfilesKey);
+    await _prefs.remove(_starredQuestionsKey);
+    await _prefs.remove(_starredMistakeKeysKey);
     await _prefs.remove(_aiGoalTargetsKey);
     await _prefs.remove(_aiGoalUpdatedAtKey);
     await _prefs.remove(_aiProgramLastKey);
@@ -1031,6 +1154,8 @@ class AppRepository {
     notifications.value = [];
     examProfiles.value = [];
     weeklySchedule.value = [];
+    starredQuestions.value = [];
+    starredMistakeKeys.value = {};
     aiGoalTargets.value = {};
     aiGoalUpdatedAt.value = null;
     aiProgramLast.value = null;
@@ -1208,6 +1333,11 @@ class AppRepository {
     weeklySchedule.value = _decodeWeeklySchedule(
       _prefs.getString(_weeklyScheduleKey),
     );
+    starredQuestions.value = _decodeStarredQuestions(
+      _prefs.getString(_starredQuestionsKey),
+    );
+    starredMistakeKeys.value =
+        (_prefs.getStringList(_starredMistakeKeysKey) ?? const []).toSet();
     userName.value = _prefs.getString(_userNameKey) ?? '';
 
     geminiApiKey.value = _prefs.getString(_geminiApiKey) ?? '';
@@ -1308,6 +1438,22 @@ class AppRepository {
           .toList();
     } catch (e) {
       debugPrint('AppRepository: Failed to decode weekly schedule: $e');
+      return [];
+    }
+  }
+
+  List<StarredQuestion> _decodeStarredQuestions(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final data = jsonDecode(raw);
+      if (data is! List) return [];
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(StarredQuestion.fromJson)
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    } catch (e) {
+      debugPrint('AppRepository: Failed to decode starred questions: $e');
       return [];
     }
   }

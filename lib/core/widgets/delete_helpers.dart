@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/mock_exam.dart';
 import '../models/question_entry.dart';
+import '../models/starred_question.dart';
 import '../models/study_schedule_block.dart';
 import '../repositories/app_repository.dart';
 import '../theme/app_colors.dart';
@@ -69,6 +70,10 @@ Future<bool> deleteQuestionEntryWithUndo(
   );
   if (!confirmed) return false;
 
+  final starredPaths = entry.imagePaths
+      .where((path) => repository.isMistakePhotoStarred(entry.id, path))
+      .toList();
+
   await repository.deleteQuestionEntry(entry.id);
   messenger?.clearSnackBars();
   messenger?.showSnackBar(
@@ -76,8 +81,45 @@ Future<bool> deleteQuestionEntryWithUndo(
       content: Text('"$label" silindi.'),
       action: SnackBarAction(
         label: 'Geri Al',
+        onPressed: () async {
+          await repository.addQuestionEntry(entry);
+          for (final path in starredPaths) {
+            await repository.setMistakePhotoStarred(entry.id, path, true);
+          }
+        },
+      ),
+    ),
+  );
+  return true;
+}
+
+Future<bool> deleteStarredQuestionWithUndo(
+  BuildContext context,
+  StarredQuestion item,
+) async {
+  final repository = AppRepositoryScope.of(context);
+  final hasScaffold = Scaffold.maybeOf(context) != null;
+  final messenger = hasScaffold ? ScaffoldMessenger.maybeOf(context) : null;
+  final label = item.topic.isNotEmpty
+      ? item.topic
+      : (item.subject.isNotEmpty ? item.subject : 'Yıldızlı Soru');
+
+  final confirmed = await confirmDeleteDialog(
+    context,
+    title: 'Yıldızlı Soruyu Sil',
+    message: '"$label" kaydını Yıldızlı Kasadan silmek istediğine emin misin?',
+  );
+  if (!confirmed) return false;
+
+  await repository.deleteStarredQuestion(item.id);
+  messenger?.clearSnackBars();
+  messenger?.showSnackBar(
+    SnackBar(
+      content: Text('"$label" kasadan silindi.'),
+      action: SnackBarAction(
+        label: 'Geri Al',
         onPressed: () {
-          repository.addQuestionEntry(entry);
+          repository.addStarredQuestion(item);
         },
       ),
     ),

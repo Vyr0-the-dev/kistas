@@ -12,6 +12,7 @@ import '../../../core/models/topic_summary.dart';
 import '../../../core/repositories/app_repository.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ambient_background.dart';
+import '../../../core/widgets/full_screen_photo_viewer.dart';
 import '../../../core/widgets/in_app_notice.dart';
 import '../../analysis/screens/analysis_screen.dart';
 import '../../curriculum/screens/curriculum_hub_screen.dart';
@@ -49,6 +50,7 @@ class _EntryWizardScreenState extends State<EntryWizardScreen> {
   String _selectedTopic = '';
   DateTime _selectedDate = DateTime.now();
   final List<File> _selectedImages = [];
+  bool _alsoAddToStarredVault = false;
   
   final Map<String, double> _examSubjectNets = {};
   final Map<String, int> _examSubjectMinutes = {};
@@ -624,12 +626,20 @@ class _EntryWizardScreenState extends State<EntryWizardScreen> {
                        final img = _selectedImages[index];
                        return Stack(
                          children: [
-                           Container(
-                             width: 100,
-                             margin: const EdgeInsets.only(right: 12),
-                             child: ClipRRect(
-                               borderRadius: BorderRadius.circular(16),
-                               child: Image.file(img, fit: BoxFit.cover),
+                           GestureDetector(
+                             onTap: () => FullScreenPhotoViewer.openFiles(
+                               context,
+                               paths: _selectedImages.map((e) => e.path).toList(),
+                               initialIndex: index,
+                               title: 'Soru Fotoğrafları',
+                             ),
+                             child: Container(
+                               width: 100,
+                               margin: const EdgeInsets.only(right: 12),
+                               child: ClipRRect(
+                                 borderRadius: BorderRadius.circular(16),
+                                 child: Image.file(img, fit: BoxFit.cover),
+                               ),
                              ),
                            ),
                            Positioned(
@@ -676,7 +686,49 @@ class _EntryWizardScreenState extends State<EntryWizardScreen> {
                          ),
                      ),
                  ),
-              
+              if (_selectedImages.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.of(context).subtleFill,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _alsoAddToStarredVault
+                          ? AppColors.of(context).warning.withValues(alpha: 0.5)
+                          : AppColors.of(context).border,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _alsoAddToStarredVault
+                            ? Icons.star_rounded
+                            : Icons.star_border_rounded,
+                        color: AppColors.of(context).warning,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Fotoğrafları Yıldızlı Kasaya da ekle',
+                          style: TextStyle(
+                            color: AppColors.of(context).textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Switch.adaptive(
+                        value: _alsoAddToStarredVault,
+                        activeTrackColor: AppColors.of(context).warning,
+                        onChanged: (v) =>
+                            setState(() => _alsoAddToStarredVault = v),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 20),
               _DatePickerRow(
                 selectedDate: _selectedDate,
@@ -1157,9 +1209,11 @@ class _EntryWizardScreenState extends State<EntryWizardScreen> {
         _showSnack('Lütfen ders ve konu seçin.');
         return;
       }
+      final entryId = DateTime.now().millisecondsSinceEpoch.toString();
+      final savedImagePaths = _selectedImages.map((e) => e.path).toList();
       await repository.addQuestionEntry(
         QuestionEntry(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
+          id: entryId,
           bookName: _bookController.text.trim(),
           subject: _selectedSubject,
           topic: _selectedTopic,
@@ -1173,9 +1227,14 @@ class _EntryWizardScreenState extends State<EntryWizardScreen> {
           examType: _examTypeController.text.trim().isEmpty
               ? 'Genel'
               : _examTypeController.text.trim(),
-          imagePaths: _selectedImages.map((e) => e.path).toList(),
+          imagePaths: savedImagePaths,
         ),
       );
+      if (_alsoAddToStarredVault && savedImagePaths.isNotEmpty) {
+        for (final path in savedImagePaths) {
+          await repository.setMistakePhotoStarred(entryId, path, true);
+        }
+      }
     } else {
       final resolvedExamType = _examTypeController.text.trim().isEmpty
           ? 'Genel'

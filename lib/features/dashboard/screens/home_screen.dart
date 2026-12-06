@@ -310,35 +310,52 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: ValueListenableBuilder<int>(
                             valueListenable: repository.focusRemaining,
                             builder: (context, focusRemaining, _) {
-                              return ValueListenableBuilder<bool>(
-                                valueListenable: repository.focusRunning,
-                                builder: (context, focusRunning, __) {
-                                  return _StudyToolsRow(
-                                    remainingSeconds: focusRemaining,
-                                    timerRunning: focusRunning,
-                                    unsolvedMistakes: unsolvedMistakes,
-                                    onTapTimer: () => _showFocusTimerSheet(
-                                      context,
-                                      repository,
-                                    ),
-                                    onToggleTimer: () {
-                                      if (focusRunning) {
-                                        _pauseFocusTimer(repository);
-                                      } else {
-                                        _startFocusTimer(repository);
-                                        _openFocusTimerScreen(repository);
-                                      }
-                                    },
-                                    onOpenMistakes: () =>
-                                        Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) =>
-                                            const MistakeGalleryScreen(),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              );
+                                return ValueListenableBuilder<bool>(
+                                  valueListenable: repository.focusRunning,
+                                  builder: (context, focusRunning, __) {
+                                    return ValueListenableBuilder(
+                                      valueListenable:
+                                          repository.starredQuestions,
+                                      builder: (context, _, ___) {
+                                        return ValueListenableBuilder(
+                                          valueListenable:
+                                              repository.starredMistakeKeys,
+                                          builder: (context, __, ____) {
+                                            return _StudyToolsRow(
+                                              remainingSeconds: focusRemaining,
+                                              timerRunning: focusRunning,
+                                              unsolvedMistakes:
+                                                  unsolvedMistakes,
+                                              starredCount: repository
+                                                  .totalStarredPhotoCount,
+                                              onTapTimer: () =>
+                                                  _showFocusTimerSheet(
+                                                context,
+                                                repository,
+                                              ),
+                                              onToggleTimer: () {
+                                                if (focusRunning) {
+                                                  _pauseFocusTimer(repository);
+                                                } else {
+                                                  _startFocusTimer(repository);
+                                                  _openFocusTimerScreen(
+                                                      repository);
+                                                }
+                                              },
+                                              onOpenMistakes: () =>
+                                                  Navigator.of(context).push(
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      const MistakeGalleryScreen(),
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        );
+                                      },
+                                    );
+                                  },
+                                );
                             },
                           ),
                         ),
@@ -1630,6 +1647,7 @@ class _StudyToolsRow extends StatelessWidget {
     required this.remainingSeconds,
     required this.timerRunning,
     required this.unsolvedMistakes,
+    required this.starredCount,
     required this.onTapTimer,
     required this.onToggleTimer,
     required this.onOpenMistakes,
@@ -1638,6 +1656,7 @@ class _StudyToolsRow extends StatelessWidget {
   final int remainingSeconds;
   final bool timerRunning;
   final int unsolvedMistakes;
+  final int starredCount;
   final VoidCallback onTapTimer;
   final VoidCallback onToggleTimer;
   final VoidCallback onOpenMistakes;
@@ -1729,8 +1748,12 @@ class _StudyToolsRow extends StatelessWidget {
                         const SizedBox(height: 4),
                         Text(
                           unsolvedMistakes == 0
-                              ? 'Tertemiz'
-                              : '$unsolvedMistakes bekleyen',
+                              ? (starredCount > 0
+                                  ? '$starredCount yıldızlı'
+                                  : 'Tertemiz')
+                              : (starredCount > 0
+                                  ? '$unsolvedMistakes hata • $starredCount★'
+                                  : '$unsolvedMistakes bekleyen'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context)
@@ -1738,7 +1761,9 @@ class _StudyToolsRow extends StatelessWidget {
                               .titleSmall
                               ?.copyWith(
                                 color: unsolvedMistakes == 0
-                                    ? colors.success
+                                    ? (starredCount > 0
+                                        ? colors.warning
+                                        : colors.success)
                                     : colors.warning,
                                 fontWeight: FontWeight.w800,
                               ),
