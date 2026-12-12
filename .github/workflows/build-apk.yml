@@ -132,7 +132,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           SHORT_SHA="${GITHUB_SHA::7}"
-          NOTES="Son \`main\` derlemesi (\`${SHORT_SHA}\`). Aşağıdaki **kistas-release.apk** dosyasına dokunarak doğrudan indirebilirsin."
+          NOTES=$(printf 'Son `main` derlemesi (`%s`).\n\n- **Android:** `kistas-release.apk` dosyasını indirip kur.\n- **Windows (x64):** `kistas-windows-x64.zip` arşivini açıp `kistas.exe` dosyasını çalıştır.' "$SHORT_SHA")
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git tag -f latest
@@ -140,12 +140,12 @@ jobs:
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest release-artifacts/kistas-release.apk --clobber
             gh release edit latest \
-              --title "Kıstas — Son Sürüm (APK)" \
+              --title "Kıstas — Son Sürüm (Android + Windows)" \
               --notes "$NOTES" \
               --latest
           else
             gh release create latest release-artifacts/kistas-release.apk \
-              --title "Kıstas — Son Sürüm (APK)" \
+              --title "Kıstas — Son Sürüm (Android + Windows)" \
               --notes "$NOTES" \
               --latest
           fi

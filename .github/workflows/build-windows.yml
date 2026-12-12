@@ -74,8 +74,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if (gh release view latest 2>$null) {
-            gh release upload latest release-artifacts/kistas-windows-x64.zip --clobber
+          $shortSha = "${{ github.sha }}".Substring(0, 7)
+          $notes = "Son ``main`` derlemesi (``$shortSha``).`n`n- **Android:** ``kistas-release.apk`` dosyasını indirip kur.`n- **Windows (x64):** ``kistas-windows-x64.zip`` arşivini açıp ``kistas.exe`` dosyasını çalıştır."
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if (-not (gh release view latest 2>$null)) {
+            git tag -f latest
+            git push -f origin latest
+            gh release create latest release-artifacts/kistas-windows-x64.zip `
+              --title "Kıstas — Son Sürüm (Android + Windows)" `
+              --notes $notes `
+              --latest
           } else {
-            gh release create latest release-artifacts/kistas-windows-x64.zip --title "Kıstas — Son Sürüm (Android + Windows)" --latest
+            gh release upload latest release-artifacts/kistas-windows-x64.zip --clobber
+            gh release edit latest `
+              --title "Kıstas — Son Sürüm (Android + Windows)" `
+              --notes $notes `
+              --latest
           }
+
+      - name: Publish Windows zip on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/kistas-windows-x64.zip
+          generate_release_notes: true
