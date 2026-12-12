@@ -62,6 +62,20 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  if (gdiplus_ok && command_line_arguments.size() >= 2 &&
+      command_line_arguments[0] == "--preview-splash-dir") {
+    const std::string& raw = command_line_arguments[1];
+    int len = ::MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), -1, nullptr, 0);
+    std::wstring out_dir(len > 0 ? len - 1 : 0, L'\0');
+    if (len > 1) {
+      ::MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), -1, out_dir.data(), len);
+    }
+    bool ok = TransparentSplash::ExportPreviewFrames(out_dir);
+    Gdiplus::GdiplusShutdown(gdiplus_token);
+    ::CoUninitialize();
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+  }
+
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);

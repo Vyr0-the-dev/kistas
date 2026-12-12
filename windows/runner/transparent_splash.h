@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <functional>
+#include <string>
 
 class TransparentSplash {
  public:
@@ -13,9 +14,9 @@ class TransparentSplash {
   TransparentSplash(const TransparentSplash&) = delete;
   TransparentSplash& operator=(const TransparentSplash&) = delete;
 
-  // Starts the per-pixel alpha floating splash centered on the primary monitor.
-  // |on_handoff| is invoked once when the app is ready and the minimum visual
-  // beat has finished, right as the splash begins dissolving out.
+  // Starts the boxless per-pixel alpha floating splash centered on the primary
+  // monitor. |on_handoff| is invoked once right as the splash starts dissolving
+  // into the main window.
   bool Start(std::function<void()> on_handoff);
 
   // Signals that the Flutter main window has painted its first frame.
@@ -23,6 +24,10 @@ class TransparentSplash {
 
   // Immediately tears down the splash window if still alive.
   void Destroy();
+
+  // Renders sample animation frames over simulated dark/light wallpapers to
+  // PNG files in |output_dir| for visual QA verification.
+  static bool ExportPreviewFrames(const std::wstring& output_dir);
 
  private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam,
@@ -34,6 +39,9 @@ class TransparentSplash {
   void OnTick();
   void RenderFrame(double intro_sec, double exit_t);
 
+  static void DrawScene(void* argb_bits, int width_px, int height_px,
+                        double scale, bool is_dark, double intro_sec,
+                        double exit_t);
   static bool DetectSystemDarkMode();
 
   HWND hwnd_ = nullptr;
