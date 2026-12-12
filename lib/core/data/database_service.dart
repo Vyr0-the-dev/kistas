@@ -134,6 +134,18 @@ class DatabaseService {
     await isar.writeTxn(() => isar.notificationEntitys.clear());
   }
 
+  Future<void> deleteNotification(String originalId) async {
+    await isar.writeTxn(() async {
+      final notif = await isar.notificationEntitys
+          .filter()
+          .originalIdEqualTo(originalId)
+          .findFirst();
+      if (notif != null) {
+        await isar.notificationEntitys.delete(notif.id);
+      }
+    });
+  }
+
   Future<void> deleteMockExam(String originalId) async {
     await isar.writeTxn(() async {
       final exam = await isar.mockExamEntitys

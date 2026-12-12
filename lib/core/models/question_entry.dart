@@ -38,6 +38,40 @@ class QuestionEntry {
   int get effectiveWrong => isSolved ? math.max(0, wrong - imagePaths.length) : wrong;
   int get total => correct + wrong + blank;
 
+  QuestionEntry copyWith({
+    String? id,
+    String? bookName,
+    String? subject,
+    String? topic,
+    int? correct,
+    int? wrong,
+    int? blank,
+    int? minutes,
+    String? note,
+    DateTime? createdAt,
+    List<String>? errorTags,
+    String? examType,
+    List<String>? imagePaths,
+    bool? isSolved,
+  }) {
+    return QuestionEntry(
+      id: id ?? this.id,
+      bookName: bookName ?? this.bookName,
+      subject: subject ?? this.subject,
+      topic: topic ?? this.topic,
+      correct: correct ?? this.correct,
+      wrong: wrong ?? this.wrong,
+      blank: blank ?? this.blank,
+      minutes: minutes ?? this.minutes,
+      note: note ?? this.note,
+      createdAt: createdAt ?? this.createdAt,
+      errorTags: errorTags ?? this.errorTags,
+      examType: examType ?? this.examType,
+      imagePaths: imagePaths ?? this.imagePaths,
+      isSolved: isSolved ?? this.isSolved,
+    );
+  }
+
   Map<String, dynamic> toJson() {
     return {
       'id': id,

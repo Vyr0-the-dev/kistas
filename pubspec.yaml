@@ -31,6 +31,9 @@ dependencies:
   isar_flutter_libs: ^3.1.0+1
   image_picker: ^1.1.2
   package_info_plus: ^8.0.0
+  archive: ^3.6.1
+  crypto: ^3.0.3
+  path: ^1.9.0
   pdf: ^3.11.1
 
 dev_dependencies:
@@ -57,3 +60,23 @@ flutter:
   assets:
     - assets/images/
     - assets/fonts/
+  fonts:
+    - family: Newsreader
+      fonts:
+        - asset: assets/fonts/Newsreader-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Newsreader-Italic.ttf
+          weight: 400
+          style: italic
+        - asset: assets/fonts/Newsreader-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Newsreader-MediumItalic.ttf
+          weight: 500
+          style: italic
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/JetBrainsMono-Italic.ttf
+          weight: 400
+          style: italic

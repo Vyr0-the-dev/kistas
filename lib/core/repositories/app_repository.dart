@@ -1,8 +1,13 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/media_store_service.dart';
+import '../sync/lan_sync_service.dart';
+import '../sync/sync_metadata_store.dart';
 import '../theme/app_colors.dart';
 import '../data/database_service.dart';
 import '../data/entities/flashcard_entity.dart';
@@ -50,7 +55,7 @@ class AppRepository {
   static int _customTopicSeq = 0;
   static int _scheduleBlockSeq = 0;
 
-  AppRepository._(this._prefs, this._db)
+  AppRepository._(this._prefs, this._db, this.mediaStore, this.syncMeta)
       : questionEntries = ValueNotifier<List<QuestionEntry>>([]),
         mockExams = ValueNotifier<List<MockExam>>([]),
         flashcards = ValueNotifier<Map<String, List<Flashcard>>>({}),
@@ -85,6 +90,8 @@ class AppRepository {
 
   final SharedPreferences _prefs;
   final DatabaseService _db;
+  final MediaStoreService mediaStore;
+  final SyncMetadataStore syncMeta;
 
   final ValueNotifier<List<QuestionEntry>> questionEntries;
   final ValueNotifier<List<MockExam>> mockExams;
@@ -121,11 +128,191 @@ class AppRepository {
   Map<String, Map<String, dynamic>> _flashcardMeta = {};
   Map<String, Map<String, String>> _mockExamMeta = {};
 
-  static Future<AppRepository> init(DatabaseService db) async {
+  static Future<AppRepository> init(
+    DatabaseService db, {
+    MediaStoreService? mediaStore,
+    SyncMetadataStore? syncMeta,
+    bool runLegacyMediaMigration = true,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
-    final repo = AppRepository._(prefs, db);
+    final resolvedMedia = mediaStore ?? await MediaStoreService.init();
+    final resolvedSyncMeta = syncMeta ??
+        await SyncMetadataStore.init(
+          rootDirectory: resolvedMedia.isEphemeralTestFallback
+              ? null
+              : resolvedMedia.rootDirectory,
+          inMemoryOnly: resolvedMedia.isEphemeralTestFallback,
+        );
+    final repo = AppRepository._(prefs, db, resolvedMedia, resolvedSyncMeta);
     await repo._load();
+    if (runLegacyMediaMigration) {
+      await repo.migrateLegacyMediaPaths();
+    }
+    await repo._seedMissingSyncMetadata();
     return repo;
+  }
+
+  String resolveMediaPath(String ref) => mediaStore.resolvePath(ref);
+
+  String toRelativeMediaRef(String path) => mediaStore.toRelativeRef(path);
+
+  List<String> _normalizeImageRefs(List<String> paths) {
+    return paths
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .map(mediaStore.toRelativeRef)
+        .toList(growable: false);
+  }
+
+  static String _profileSyncId(String name) => name.trim().toLowerCase();
+
+  Future<MediaMigrationResult> migrateLegacyMediaPaths() async {
+    var migratedFiles = 0;
+    var updatedQuestions = 0;
+    var updatedStarred = 0;
+    var updatedSchedule = 0;
+    var normalizedKeyCount = 0;
+    final pathRenameMap = <String, String>{};
+
+    final nextQuestions = <QuestionEntry>[];
+    var questionsChanged = false;
+    for (final entry in questionEntries.value) {
+      if (entry.imagePaths.isEmpty) {
+        nextQuestions.add(entry);
+        continue;
+      }
+      final res = await mediaStore.migratePathList(entry.imagePaths);
+      if (res.changed) {
+        for (var i = 0; i < entry.imagePaths.length && i < res.paths.length; i++) {
+          pathRenameMap[entry.imagePaths[i]] = res.paths[i];
+          pathRenameMap[MediaStoreService.mediaBaseName(entry.imagePaths[i])] =
+              res.paths[i];
+        }
+        final updated = entry.copyWith(imagePaths: res.paths);
+        await _db.addQuestion(_mapToQuestionEntity(updated));
+        nextQuestions.add(updated);
+        migratedFiles += res.migratedCount;
+        updatedQuestions += 1;
+        questionsChanged = true;
+      } else {
+        nextQuestions.add(entry);
+      }
+    }
+    if (questionsChanged) {
+      await _refreshQuestions();
+    }
+
+    final nextStarred = <StarredQuestion>[];
+    var starredChanged = false;
+    for (final item in starredQuestions.value) {
+      final res = await mediaStore.migratePathList(item.imagePaths);
+      if (res.changed) {
+        nextStarred.add(item.copyWith(imagePaths: res.paths));
+        migratedFiles += res.migratedCount;
+        updatedStarred += 1;
+        starredChanged = true;
+      } else {
+        nextStarred.add(item);
+      }
+    }
+    if (starredChanged) {
+      await _saveStarredQuestions(nextStarred, touchSync: false);
+    }
+
+    final nextSchedule = <StudyScheduleBlock>[];
+    var scheduleChanged = false;
+    for (final block in weeklySchedule.value) {
+      if (block.imagePaths.isEmpty) {
+        nextSchedule.add(block);
+        continue;
+      }
+      final res = await mediaStore.migratePathList(block.imagePaths);
+      if (res.changed) {
+        nextSchedule.add(block.copyWith(imagePaths: res.paths));
+        migratedFiles += res.migratedCount;
+        updatedSchedule += 1;
+        scheduleChanged = true;
+      } else {
+        nextSchedule.add(block);
+      }
+    }
+    if (scheduleChanged) {
+      await _saveWeeklySchedule(nextSchedule, touchSync: false);
+    }
+
+    final currentKeys = starredMistakeKeys.value;
+    if (currentKeys.isNotEmpty) {
+      final normalizedKeys = <String>{};
+      for (final rawKey in currentKeys) {
+        var working = rawKey;
+        final sep = rawKey.indexOf('::');
+        if (sep > 0) {
+          final entryId = rawKey.substring(0, sep);
+          final oldPath = rawKey.substring(sep + 2);
+          final remapped = pathRenameMap[oldPath] ?? oldPath;
+          working = SyncMetadataStore.canonicalMistakePhotoKey(entryId, remapped);
+        } else {
+          working = SyncMetadataStore.normalizeStarredMistakeKey(rawKey);
+        }
+        if (working != rawKey) normalizedKeyCount += 1;
+        normalizedKeys.add(working);
+      }
+      if (normalizedKeyCount > 0 || normalizedKeys.length != currentKeys.length) {
+        await _saveStarredMistakeKeys(normalizedKeys, touchSync: false);
+      }
+    }
+
+    return MediaMigrationResult(
+      migratedFiles: migratedFiles,
+      updatedQuestionEntries: updatedQuestions,
+      updatedStarredQuestions: updatedStarred,
+      updatedScheduleBlocks: updatedSchedule,
+      normalizedStarredKeys: normalizedKeyCount,
+    );
+  }
+
+  Future<void> _seedMissingSyncMetadata() async {
+    await syncMeta.ensureKnownRecords(
+      SyncCollections.questionEntries,
+      questionEntries.value.map((e) => e.id),
+      persist: false,
+    );
+    await syncMeta.ensureKnownRecords(
+      SyncCollections.mockExams,
+      mockExams.value.map((e) => e.id),
+      persist: false,
+    );
+    await syncMeta.ensureKnownRecords(
+      SyncCollections.userTopics,
+      userTopics.value.map((e) => e.id),
+      persist: false,
+    );
+    await syncMeta.ensureKnownRecords(
+      SyncCollections.flashcards,
+      flashcards.value.values.expand((list) => list.map((c) => c.id)),
+      persist: false,
+    );
+    await syncMeta.ensureKnownRecords(
+      SyncCollections.examProfiles,
+      examProfiles.value.map((e) => _profileSyncId(e.name)),
+      persist: false,
+    );
+    await syncMeta.ensureKnownRecords(
+      SyncCollections.weeklySchedule,
+      weeklySchedule.value.map((e) => e.id),
+      persist: false,
+    );
+    await syncMeta.ensureKnownRecords(
+      SyncCollections.starredQuestions,
+      starredQuestions.value.map((e) => e.id),
+      persist: false,
+    );
+    await syncMeta.ensureKnownRecords(
+      SyncCollections.notifications,
+      notifications.value.map((e) => e.id),
+      persist: false,
+    );
+    await syncMeta.save();
   }
 
   List<TopicSummary> get topics => userTopics.value;
@@ -161,6 +348,7 @@ class AppRepository {
   Future<void> addUserTopic(TopicSummary topic) async {
     await _prefs.setBool(_catalogInitializedKey, true);
     await _db.saveTopic(_mapToTopicEntity(topic));
+    await syncMeta.touch(SyncCollections.userTopics, topic.id);
     await _ensureProfileExists(topic.tag);
     await _refreshTopics();
   }
@@ -170,6 +358,10 @@ class AppRepository {
     await _prefs.setBool(_catalogInitializedKey, true);
     final entities = newTopics.map(_mapToTopicEntity).toList();
     await _db.saveTopics(entities);
+    await syncMeta.touchAll(
+      SyncCollections.userTopics,
+      newTopics.map((e) => e.id),
+    );
     final tags = newTopics.map((e) => e.tag).toSet();
     for (final tag in tags) {
       await _ensureProfileExists(tag);
@@ -179,6 +371,7 @@ class AppRepository {
 
   Future<void> updateUserTopic(TopicSummary topic) async {
     await _db.saveTopic(_mapToTopicEntity(topic));
+    await syncMeta.touch(SyncCollections.userTopics, topic.id);
     await _ensureProfileExists(topic.tag);
     await _refreshTopics();
   }
@@ -186,6 +379,7 @@ class AppRepository {
   Future<void> deleteUserTopic(String id) async {
     await _prefs.setBool(_catalogInitializedKey, true);
     await _db.deleteTopic(id);
+    await syncMeta.tombstone(SyncCollections.userTopics, id);
     await _refreshTopics();
   }
 
@@ -193,6 +387,7 @@ class AppRepository {
     if (ids.isEmpty) return;
     await _prefs.setBool(_catalogInitializedKey, true);
     await _db.deleteTopicsByIds(ids);
+    await syncMeta.tombstoneAll(SyncCollections.userTopics, ids);
     await _refreshTopics();
   }
 
@@ -200,6 +395,10 @@ class AppRepository {
     if (updatedList.isEmpty) return;
     final entities = updatedList.map(_mapToTopicEntity).toList();
     await _db.saveTopics(entities);
+    await syncMeta.touchAll(
+      SyncCollections.userTopics,
+      updatedList.map((e) => e.id),
+    );
     await _refreshTopics();
   }
 
@@ -360,14 +559,16 @@ class AppRepository {
       await bulkUpdateUserTopics(updatedTopics);
     }
 
+    final touchedScheduleIds = <String>[];
     final updatedSchedule = weeklySchedule.value.map((b) {
       final matchesTag = tag == null || b.tag == tag;
       if (b.subject == oldSubject && matchesTag) {
+        touchedScheduleIds.add(b.id);
         return b.copyWith(subject: trimmedNew);
       }
       return b;
     }).toList();
-    await _saveWeeklySchedule(updatedSchedule);
+    await _saveWeeklySchedule(updatedSchedule, touchedIds: touchedScheduleIds);
   }
 
   Future<int> deleteSubject(String subject, {String? tag}) async {
@@ -444,6 +645,7 @@ class AppRepository {
       ExamProfile(name: trimmed, wrongPenalty: defaultWrongPenalty),
     ];
     await _saveExamProfiles(updated);
+    await syncMeta.touch(SyncCollections.examProfiles, _profileSyncId(trimmed));
   }
 
   Future<void> upsertExamProfile(ExamProfile profile) async {
@@ -460,6 +662,10 @@ class AppRepository {
       list.add(normalized);
     }
     await _saveExamProfiles(list);
+    await syncMeta.touch(
+      SyncCollections.examProfiles,
+      _profileSyncId(trimmedName),
+    );
   }
 
   Future<void> renameExamProfile(String oldName, String newName) async {
@@ -488,12 +694,29 @@ class AppRepository {
         profiles.add(moved);
       }
       await _saveExamProfiles(profiles);
+      await syncMeta.tombstone(
+        SyncCollections.examProfiles,
+        _profileSyncId(oldName),
+        persist: false,
+      );
+      await syncMeta.touch(
+        SyncCollections.examProfiles,
+        _profileSyncId(cleanNew),
+      );
     }
 
-    final updatedSchedule = weeklySchedule.value
-        .map((b) => b.tag == oldName ? b.copyWith(tag: cleanNew) : b)
-        .toList();
-    await _saveWeeklySchedule(updatedSchedule);
+    final changedIds = <String>[];
+    final updatedSchedule = weeklySchedule.value.map((b) {
+      if (b.tag == oldName) {
+        changedIds.add(b.id);
+        return b.copyWith(tag: cleanNew);
+      }
+      return b;
+    }).toList();
+    await _saveWeeklySchedule(
+      updatedSchedule,
+      touchedIds: changedIds,
+    );
   }
 
   Future<void> deleteExamProfile(String name) async {
@@ -501,6 +724,10 @@ class AppRepository {
         .where((p) => p.name.trim().toLowerCase() != name.trim().toLowerCase())
         .toList();
     await _saveExamProfiles(updated);
+    await syncMeta.tombstone(
+      SyncCollections.examProfiles,
+      _profileSyncId(name),
+    );
   }
 
   Future<void> _saveExamProfiles(List<ExamProfile> profiles) async {
@@ -542,8 +769,14 @@ class AppRepository {
         StudyScheduleBlock.mondayOf(DateTime.now());
     final dayCount =
         scheduleForDay(block.weekday, weekMonday: anchorMonday).length;
-    final indexed = block.copyWith(sortOrder: dayCount);
-    await _saveWeeklySchedule([...weeklySchedule.value, indexed]);
+    final indexed = block.copyWith(
+      sortOrder: dayCount,
+      imagePaths: _normalizeImageRefs(block.imagePaths),
+    );
+    await _saveWeeklySchedule(
+      [...weeklySchedule.value, indexed],
+      touchedIds: [indexed.id],
+    );
   }
 
   Future<int> copyScheduleBlockToDays(
@@ -568,36 +801,42 @@ class AppRepository {
     final now = DateTime.now().microsecondsSinceEpoch;
     final nextList = [...weeklySchedule.value];
     final dayCounts = <int, int>{};
+    final addedIds = <String>[];
 
     for (var i = 0; i < uniqueDays.length; i++) {
       final day = uniqueDays[i];
       final existingCount = dayCounts[day] ??
           scheduleForDay(day, weekMonday: anchorMonday).length;
       dayCounts[day] = existingCount + 1;
+      final newId = 'blk-$now-${++_scheduleBlockSeq}-$i';
+      addedIds.add(newId);
 
       nextList.add(
         source.copyWith(
-          id: 'blk-$now-${++_scheduleBlockSeq}-$i',
+          id: newId,
           weekday: day,
           sortOrder: existingCount,
           isCompleted: false,
           completedWeeks: const [],
           recurrence: copiedRecurrence,
           startWeekKey: resolvedWeekKey,
-          imagePaths: List<String>.from(source.imagePaths),
+          imagePaths: _normalizeImageRefs(source.imagePaths),
         ),
       );
     }
 
-    await _saveWeeklySchedule(nextList);
+    await _saveWeeklySchedule(nextList, touchedIds: addedIds);
     return uniqueDays.length;
   }
 
   Future<void> updateScheduleBlock(StudyScheduleBlock block) async {
+    final normalized = block.copyWith(
+      imagePaths: _normalizeImageRefs(block.imagePaths),
+    );
     final list = weeklySchedule.value
-        .map((b) => b.id == block.id ? block : b)
+        .map((b) => b.id == normalized.id ? normalized : b)
         .toList();
-    await _saveWeeklySchedule(list);
+    await _saveWeeklySchedule(list, touchedIds: [normalized.id]);
   }
 
   Future<void> moveScheduleBlock(
@@ -636,7 +875,10 @@ class AppRepository {
         }
       }
     }
-    await _saveWeeklySchedule(remaining);
+    await _saveWeeklySchedule(
+      remaining,
+      touchedIds: remaining.map((b) => b.id).toList(),
+    );
   }
 
   Future<void> reorderScheduleDay(
@@ -662,7 +904,7 @@ class AppRepository {
     final updated = weeklySchedule.value
         .map((b) => reindexedById[b.id] ?? b)
         .toList();
-    await _saveWeeklySchedule(updated);
+    await _saveWeeklySchedule(updated, touchedIds: reindexedById.keys.toList());
   }
 
   Future<void> toggleScheduleBlockCompleted(
@@ -678,23 +920,35 @@ class AppRepository {
       }
       return b;
     }).toList();
-    await _saveWeeklySchedule(list);
+    await _saveWeeklySchedule(list, touchedIds: [blockId]);
   }
 
   Future<void> deleteScheduleBlock(String blockId) async {
     final list = weeklySchedule.value.where((b) => b.id != blockId).toList();
-    await _saveWeeklySchedule(list);
+    await _saveWeeklySchedule(list, tombstonedIds: [blockId]);
   }
 
   Future<void> replaceWeeklySchedule(List<StudyScheduleBlock> blocks) async {
+    final previousIds = weeklySchedule.value.map((b) => b.id).toSet();
     final normalized = <StudyScheduleBlock>[];
     for (var day = DateTime.monday; day <= DateTime.sunday; day++) {
       final dayItems = blocks.where((b) => b.weekday == day).toList();
       for (var i = 0; i < dayItems.length; i++) {
-        normalized.add(dayItems[i].copyWith(sortOrder: i));
+        normalized.add(
+          dayItems[i].copyWith(
+            sortOrder: i,
+            imagePaths: _normalizeImageRefs(dayItems[i].imagePaths),
+          ),
+        );
       }
     }
-    await _saveWeeklySchedule(normalized);
+    final nextIds = normalized.map((b) => b.id).toSet();
+    final removedIds = previousIds.difference(nextIds).toList();
+    await _saveWeeklySchedule(
+      normalized,
+      touchedIds: nextIds.toList(),
+      tombstonedIds: removedIds,
+    );
   }
 
   Future<void> resetWeeklyCompletion({String? weekKey}) async {
@@ -707,26 +961,51 @@ class AppRepository {
           .toList();
       return b.copyWith(completedWeeks: next, isCompleted: false);
     }).toList();
-    await _saveWeeklySchedule(list);
+    await _saveWeeklySchedule(
+      list,
+      touchedIds: list.map((b) => b.id).toList(),
+    );
   }
 
-  Future<void> _saveWeeklySchedule(List<StudyScheduleBlock> blocks) async {
+  Future<void> _saveWeeklySchedule(
+    List<StudyScheduleBlock> blocks, {
+    List<String> touchedIds = const [],
+    List<String> tombstonedIds = const [],
+    bool touchSync = true,
+  }) async {
     weeklySchedule.value = blocks;
     await _prefs.setString(
       _weeklyScheduleKey,
       jsonEncode(blocks.map((e) => e.toJson()).toList()),
     );
+    if (touchSync) {
+      if (tombstonedIds.isNotEmpty) {
+        await syncMeta.tombstoneAll(
+          SyncCollections.weeklySchedule,
+          tombstonedIds,
+          persist: touchedIds.isEmpty,
+        );
+      }
+      if (touchedIds.isNotEmpty) {
+        await syncMeta.touchAll(SyncCollections.weeklySchedule, touchedIds);
+      }
+    }
   }
 
   // --- QUESTIONS ---
 
   Future<void> addQuestionEntry(QuestionEntry entry) async {
-    await _db.addQuestion(_mapToQuestionEntity(entry));
+    final normalized = entry.copyWith(
+      imagePaths: _normalizeImageRefs(entry.imagePaths),
+    );
+    await _db.addQuestion(_mapToQuestionEntity(normalized));
+    await syncMeta.touch(SyncCollections.questionEntries, normalized.id);
     await _refreshQuestions();
   }
 
   Future<void> deleteQuestionEntry(String id) async {
     await _db.deleteQuestion(id);
+    await syncMeta.tombstone(SyncCollections.questionEntries, id);
     await _removeStarredMistakeKeysForEntry(id);
     await _refreshQuestions();
   }
@@ -739,10 +1018,17 @@ class AppRepository {
   // --- YILDIZLI KASA (STARRED VAULT) ---
 
   static String mistakePhotoKey(String entryId, String imagePath) =>
-      '$entryId::$imagePath';
+      SyncMetadataStore.canonicalMistakePhotoKey(entryId, imagePath);
 
   bool isMistakePhotoStarred(String entryId, String imagePath) {
-    return starredMistakeKeys.value.contains(mistakePhotoKey(entryId, imagePath));
+    final keys = starredMistakeKeys.value;
+    final canonical = mistakePhotoKey(entryId, imagePath);
+    if (keys.contains(canonical)) return true;
+    final legacy = '$entryId::$imagePath';
+    if (keys.contains(legacy)) return true;
+    return keys.any(
+      (k) => SyncMetadataStore.normalizeStarredMistakeKey(k) == canonical,
+    );
   }
 
   Future<bool> toggleMistakePhotoStar(String entryId, String imagePath) async {
@@ -756,12 +1042,15 @@ class AppRepository {
     String imagePath,
     bool starred,
   ) async {
-    final key = mistakePhotoKey(entryId, imagePath);
-    final next = Set<String>.from(starredMistakeKeys.value);
+    final canonical = mistakePhotoKey(entryId, imagePath);
+    final next = starredMistakeKeys.value
+        .map(SyncMetadataStore.normalizeStarredMistakeKey)
+        .toSet();
     if (starred) {
-      next.add(key);
+      next.add(canonical);
     } else {
-      next.remove(key);
+      next.remove(canonical);
+      next.remove('$entryId::$imagePath');
     }
     await _saveStarredMistakeKeys(next);
   }
@@ -776,24 +1065,30 @@ class AppRepository {
   }
 
   Future<void> addStarredQuestion(StarredQuestion item) async {
+    final normalized = item.copyWith(
+      imagePaths: _normalizeImageRefs(item.imagePaths),
+    );
     final next = [
-      item,
-      ...starredQuestions.value.where((e) => e.id != item.id),
+      normalized,
+      ...starredQuestions.value.where((e) => e.id != normalized.id),
     ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    await _saveStarredQuestions(next);
+    await _saveStarredQuestions(next, touchedId: normalized.id);
   }
 
   Future<void> updateStarredQuestion(StarredQuestion item) async {
+    final normalized = item.copyWith(
+      imagePaths: _normalizeImageRefs(item.imagePaths),
+    );
     final next = starredQuestions.value
-        .map((e) => e.id == item.id ? item : e)
+        .map((e) => e.id == normalized.id ? normalized : e)
         .toList()
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    await _saveStarredQuestions(next);
+    await _saveStarredQuestions(next, touchedId: normalized.id);
   }
 
   Future<void> deleteStarredQuestion(String id) async {
     final next = starredQuestions.value.where((e) => e.id != id).toList();
-    await _saveStarredQuestions(next);
+    await _saveStarredQuestions(next, tombstonedId: id);
   }
 
   int get totalStarredPhotoCount {
@@ -801,11 +1096,10 @@ class AppRepository {
     for (final q in starredQuestions.value) {
       count += q.imagePaths.length;
     }
-    final keys = starredMistakeKeys.value;
-    if (keys.isNotEmpty) {
+    if (starredMistakeKeys.value.isNotEmpty) {
       for (final entry in questionEntries.value) {
         for (final path in entry.imagePaths) {
-          if (keys.contains(mistakePhotoKey(entry.id, path))) {
+          if (isMistakePhotoStarred(entry.id, path)) {
             count += 1;
           }
         }
@@ -814,17 +1108,42 @@ class AppRepository {
     return count;
   }
 
-  Future<void> _saveStarredQuestions(List<StarredQuestion> items) async {
+  Future<void> _saveStarredQuestions(
+    List<StarredQuestion> items, {
+    String? touchedId,
+    String? tombstonedId,
+    bool touchSync = true,
+  }) async {
     starredQuestions.value = items;
     await _prefs.setString(
       _starredQuestionsKey,
       jsonEncode(items.map((e) => e.toJson()).toList()),
     );
+    if (touchSync) {
+      if (touchedId != null) {
+        await syncMeta.touch(SyncCollections.starredQuestions, touchedId);
+      } else if (tombstonedId != null) {
+        await syncMeta.tombstone(SyncCollections.starredQuestions, tombstonedId);
+      }
+    }
   }
 
-  Future<void> _saveStarredMistakeKeys(Set<String> keys) async {
-    starredMistakeKeys.value = keys;
-    await _prefs.setStringList(_starredMistakeKeysKey, keys.toList()..sort());
+  Future<void> _saveStarredMistakeKeys(
+    Set<String> keys, {
+    bool touchSync = true,
+  }) async {
+    final normalized = keys
+        .map(SyncMetadataStore.normalizeStarredMistakeKey)
+        .where((k) => k.isNotEmpty)
+        .toSet();
+    starredMistakeKeys.value = normalized;
+    await _prefs.setStringList(
+      _starredMistakeKeysKey,
+      normalized.toList()..sort(),
+    );
+    if (touchSync) {
+      await syncMeta.touchSettings();
+    }
   }
 
   // --- MOCK EXAMS ---
@@ -837,6 +1156,7 @@ class AppRepository {
     };
     await _persistMockExamMeta();
     await _db.addMockExam(_mapToMockExamEntity(exam));
+    await syncMeta.touch(SyncCollections.mockExams, exam.id);
     await _refreshMockExams();
   }
 
@@ -844,6 +1164,7 @@ class AppRepository {
     _mockExamMeta.remove(id);
     await _persistMockExamMeta();
     await _db.deleteMockExam(id);
+    await syncMeta.tombstone(SyncCollections.mockExams, id);
     await _refreshMockExams();
   }
 
@@ -859,6 +1180,11 @@ class AppRepository {
   // --- FLASHCARDS ---
 
   Future<void> saveFlashcards(String topicTitle, List<Flashcard> cards) async {
+    final previousIds =
+        (flashcards.value[topicTitle] ?? const <Flashcard>[]).map((c) => c.id).toSet();
+    final nextIds = cards.map((c) => c.id).toSet();
+    final removedIds = previousIds.difference(nextIds).toList();
+
     await _db.clearFlashcardsForTopic(topicTitle);
     for (final card in cards) {
       final entity = _mapToFlashcardEntity(card, topicTitle);
@@ -869,17 +1195,37 @@ class AppRepository {
         'isLearned': card.isLearned,
       };
     }
+    for (final removedId in removedIds) {
+      _flashcardMeta.remove(removedId);
+    }
     await _persistFlashcardMeta();
+    if (removedIds.isNotEmpty) {
+      await syncMeta.tombstoneAll(
+        SyncCollections.flashcards,
+        removedIds,
+        persist: cards.isEmpty,
+      );
+    }
+    if (cards.isNotEmpty) {
+      await syncMeta.touchAll(
+        SyncCollections.flashcards,
+        cards.map((c) => c.id),
+      );
+    }
     await _refreshFlashcards();
   }
 
   Future<void> clearFlashcards(String topicTitle) async {
     final existing = flashcards.value[topicTitle] ?? const [];
+    final removedIds = existing.map((c) => c.id).toList();
     for (final c in existing) {
       _flashcardMeta.remove(c.id);
     }
     await _persistFlashcardMeta();
     await _db.clearFlashcardsForTopic(topicTitle);
+    if (removedIds.isNotEmpty) {
+      await syncMeta.tombstoneAll(SyncCollections.flashcards, removedIds);
+    }
     await _refreshFlashcards();
   }
 
@@ -887,6 +1233,7 @@ class AppRepository {
     _flashcardMeta.remove(cardId);
     await _persistFlashcardMeta();
     await _db.deleteFlashcard(cardId);
+    await syncMeta.tombstone(SyncCollections.flashcards, cardId);
     await _refreshFlashcards();
   }
 
@@ -903,22 +1250,57 @@ class AppRepository {
     flashcards.value = grouped;
   }
 
-  // --- BACKUP / RESTORE / RESET ---
+  // --- BACKUP / RESTORE / SYNC / RESET ---
 
-  String exportData() {
-    final payload = {
-      'schemaVersion': 2,
-      'questionEntries': questionEntries.value.map((e) => e.toJson()).toList(),
+  Set<String> referencedMediaFileNames() {
+    final names = <String>{};
+    void collect(List<String> paths) {
+      for (final raw in paths) {
+        final name = MediaStoreService.extractMediaFileName(raw);
+        if (name != null) names.add(name);
+      }
+    }
+
+    for (final q in questionEntries.value) {
+      collect(q.imagePaths);
+    }
+    for (final s in starredQuestions.value) {
+      collect(s.imagePaths);
+    }
+    for (final b in weeklySchedule.value) {
+      collect(b.imagePaths);
+    }
+    return names;
+  }
+
+  Map<String, dynamic> exportSyncSnapshot() {
+    final normalizedQuestions = questionEntries.value
+        .map((e) => e.copyWith(imagePaths: _normalizeImageRefs(e.imagePaths)))
+        .toList(growable: false);
+    final normalizedStarred = starredQuestions.value
+        .map((e) => e.copyWith(imagePaths: _normalizeImageRefs(e.imagePaths)))
+        .toList(growable: false);
+    final normalizedSchedule = weeklySchedule.value
+        .map((e) => e.copyWith(imagePaths: _normalizeImageRefs(e.imagePaths)))
+        .toList(growable: false);
+    final normalizedKeys = starredMistakeKeys.value
+        .map(SyncMetadataStore.normalizeStarredMistakeKey)
+        .toSet()
+        .toList()
+      ..sort();
+
+    return {
+      'schemaVersion': 3,
+      'questionEntries': normalizedQuestions.map((e) => e.toJson()).toList(),
       'mockExams': mockExams.value.map((e) => e.toJson()).toList(),
       'flashcards': flashcards.value.map(
         (key, value) => MapEntry(key, value.map((e) => e.toJson()).toList()),
       ),
       'userTopics': userTopics.value.map((e) => e.toJson()).toList(),
       'examProfiles': examProfiles.value.map((e) => e.toJson()).toList(),
-      'weeklySchedule': weeklySchedule.value.map((e) => e.toJson()).toList(),
-      'starredQuestions':
-          starredQuestions.value.map((e) => e.toJson()).toList(),
-      'starredMistakeKeys': starredMistakeKeys.value.toList()..sort(),
+      'weeklySchedule': normalizedSchedule.map((e) => e.toJson()).toList(),
+      'starredQuestions': normalizedStarred.map((e) => e.toJson()).toList(),
+      'starredMistakeKeys': normalizedKeys,
       'userName': userName.value,
       'notifications': notifications.value.map((e) => e.toJson()).toList(),
       'aiGoalTargets': aiGoalTargets.value,
@@ -936,8 +1318,733 @@ class AppRepository {
       'weeklyPlanTime': weeklyPlanTime.value,
       'weeklyPlanWeekday': weeklyPlanWeekday.value,
       'exportedAt': DateTime.now().toIso8601String(),
+      'syncMeta': syncMeta.toSyncPayload(),
+      'mediaFiles': referencedMediaFileNames().toList()..sort(),
     };
-    return jsonEncode(payload);
+  }
+
+  Future<SyncMergeResult> mergeRemoteSnapshot(
+    Map<String, dynamic> remoteSnapshot, {
+    Map<String, dynamic>? remoteMeta,
+  }) async {
+    final effectiveMeta = remoteMeta ??
+        (remoteSnapshot['syncMeta'] is Map
+            ? Map<String, dynamic>.from(remoteSnapshot['syncMeta'] as Map)
+            : <String, dynamic>{});
+    final remoteRecordsMeta = SyncMetadataStore.parseRecordsMeta(
+      effectiveMeta['records'],
+    );
+    final remoteDeviceId = effectiveMeta['deviceId']?.toString() ?? '';
+    final remoteSettingsUpdatedAt =
+        (effectiveMeta['settingsUpdatedAtMs'] as num?)?.toInt() ?? 0;
+
+    var appliedUpserts = 0;
+    var appliedDeletes = 0;
+    var localWins = 0;
+
+    bool shouldAcceptRemote(
+      RecordSyncMeta? local,
+      RecordSyncMeta remote, {
+      required bool hasLocalRecord,
+      required bool hasRemoteRecord,
+    }) {
+      if (local == null) return true;
+      final localTs = local.effectiveTimestampMs;
+      final remoteTs = remote.effectiveTimestampMs;
+      if (remoteTs > localTs) return true;
+      if (remoteTs < localTs) return false;
+      if (!hasLocalRecord && hasRemoteRecord && !remote.isDeleted) return true;
+      if (remote.isDeleted != local.isDeleted) {
+        return remote.isDeleted;
+      }
+      return remoteDeviceId.compareTo(syncMeta.deviceId) > 0;
+    }
+
+    RecordSyncMeta resolveRemoteMeta(
+      String collection,
+      String id, {
+      int fallbackTs = 1,
+    }) {
+      return remoteRecordsMeta[collection]?[id] ??
+          RecordSyncMeta(updatedAtMs: fallbackTs);
+    }
+
+    // 1. QuestionEntries
+    final remoteQuestions = <String, QuestionEntry>{};
+    if (remoteSnapshot['questionEntries'] is List) {
+      for (final raw in (remoteSnapshot['questionEntries'] as List)
+          .whereType<Map<String, dynamic>>()) {
+        final item = QuestionEntry.fromJson(raw);
+        remoteQuestions[item.id] = item.copyWith(
+          imagePaths: _normalizeImageRefs(item.imagePaths),
+        );
+      }
+    }
+    final localQuestions = {for (final q in questionEntries.value) q.id: q};
+    final questionIds = <String>{
+      ...localQuestions.keys,
+      ...remoteQuestions.keys,
+      ...(remoteRecordsMeta[SyncCollections.questionEntries]?.keys ?? const []),
+    };
+    var questionsTouched = false;
+    for (final id in questionIds) {
+      final hasRemote = remoteQuestions.containsKey(id);
+      final remoteMetaItem =
+          remoteRecordsMeta[SyncCollections.questionEntries]?[id];
+      if (!hasRemote && remoteMetaItem == null) continue;
+      final rMeta = resolveRemoteMeta(
+        SyncCollections.questionEntries,
+        id,
+        fallbackTs: remoteQuestions[id]?.createdAt.millisecondsSinceEpoch ?? 1,
+      );
+      final lMeta = syncMeta.metaFor(SyncCollections.questionEntries, id);
+      if (shouldAcceptRemote(
+        lMeta,
+        rMeta,
+        hasLocalRecord: localQuestions.containsKey(id),
+        hasRemoteRecord: hasRemote,
+      )) {
+        if (rMeta.isDeleted || !hasRemote) {
+          if (localQuestions.containsKey(id)) {
+            await _db.deleteQuestion(id);
+            appliedDeletes += 1;
+            questionsTouched = true;
+          }
+          syncMeta.setRecordMetaDirect(
+            SyncCollections.questionEntries,
+            id,
+            rMeta,
+          );
+        } else {
+          await _db.addQuestion(_mapToQuestionEntity(remoteQuestions[id]!));
+          syncMeta.setRecordMetaDirect(
+            SyncCollections.questionEntries,
+            id,
+            rMeta,
+          );
+          appliedUpserts += 1;
+          questionsTouched = true;
+        }
+      } else {
+        localWins += 1;
+      }
+    }
+    if (questionsTouched) {
+      await _refreshQuestions();
+    }
+
+    // 2. MockExams
+    final remoteExams = <String, MockExam>{};
+    if (remoteSnapshot['mockExams'] is List) {
+      for (final raw in (remoteSnapshot['mockExams'] as List)
+          .whereType<Map<String, dynamic>>()) {
+        final item = MockExam.fromJson(raw);
+        remoteExams[item.id] = item;
+      }
+    }
+    final localExams = {for (final e in mockExams.value) e.id: e};
+    final examIds = <String>{
+      ...localExams.keys,
+      ...remoteExams.keys,
+      ...(remoteRecordsMeta[SyncCollections.mockExams]?.keys ?? const []),
+    };
+    var examsTouched = false;
+    for (final id in examIds) {
+      final hasRemote = remoteExams.containsKey(id);
+      final remoteMetaItem = remoteRecordsMeta[SyncCollections.mockExams]?[id];
+      if (!hasRemote && remoteMetaItem == null) continue;
+      final rMeta = resolveRemoteMeta(
+        SyncCollections.mockExams,
+        id,
+        fallbackTs: remoteExams[id]?.createdAt.millisecondsSinceEpoch ?? 1,
+      );
+      final lMeta = syncMeta.metaFor(SyncCollections.mockExams, id);
+      if (shouldAcceptRemote(
+        lMeta,
+        rMeta,
+        hasLocalRecord: localExams.containsKey(id),
+        hasRemoteRecord: hasRemote,
+      )) {
+        if (rMeta.isDeleted || !hasRemote) {
+          if (localExams.containsKey(id)) {
+            _mockExamMeta.remove(id);
+            await _db.deleteMockExam(id);
+            appliedDeletes += 1;
+            examsTouched = true;
+          }
+          syncMeta.setRecordMetaDirect(SyncCollections.mockExams, id, rMeta);
+        } else {
+          final exam = remoteExams[id]!;
+          _mockExamMeta[exam.id] = {
+            'examScope': exam.examScope,
+            'focusSubject': exam.focusSubject,
+            'focusTopic': exam.focusTopic,
+          };
+          await _db.addMockExam(_mapToMockExamEntity(exam));
+          syncMeta.setRecordMetaDirect(SyncCollections.mockExams, id, rMeta);
+          appliedUpserts += 1;
+          examsTouched = true;
+        }
+      } else {
+        localWins += 1;
+      }
+    }
+    if (examsTouched) {
+      await _persistMockExamMeta();
+      await _refreshMockExams();
+    }
+
+    // 3. UserTopics
+    final remoteTopics = <String, TopicSummary>{};
+    if (remoteSnapshot['userTopics'] is List) {
+      for (final raw in (remoteSnapshot['userTopics'] as List)
+          .whereType<Map<String, dynamic>>()) {
+        final item = TopicSummary.fromJson(raw);
+        remoteTopics[item.id] = item;
+      }
+    }
+    final localTopics = {for (final t in userTopics.value) t.id: t};
+    final topicIds = <String>{
+      ...localTopics.keys,
+      ...remoteTopics.keys,
+      ...(remoteRecordsMeta[SyncCollections.userTopics]?.keys ?? const []),
+    };
+    final topicsToSave = <TopicEntity>[];
+    final topicsToDelete = <String>[];
+    for (final id in topicIds) {
+      final hasRemote = remoteTopics.containsKey(id);
+      final remoteMetaItem = remoteRecordsMeta[SyncCollections.userTopics]?[id];
+      if (!hasRemote && remoteMetaItem == null) continue;
+      final rMeta = resolveRemoteMeta(SyncCollections.userTopics, id);
+      final lMeta = syncMeta.metaFor(SyncCollections.userTopics, id);
+      if (shouldAcceptRemote(
+        lMeta,
+        rMeta,
+        hasLocalRecord: localTopics.containsKey(id),
+        hasRemoteRecord: hasRemote,
+      )) {
+        if (rMeta.isDeleted || !hasRemote) {
+          if (localTopics.containsKey(id)) {
+            topicsToDelete.add(id);
+            appliedDeletes += 1;
+          }
+          syncMeta.setRecordMetaDirect(SyncCollections.userTopics, id, rMeta);
+        } else {
+          topicsToSave.add(_mapToTopicEntity(remoteTopics[id]!));
+          syncMeta.setRecordMetaDirect(SyncCollections.userTopics, id, rMeta);
+          appliedUpserts += 1;
+        }
+      } else {
+        localWins += 1;
+      }
+    }
+    if (topicsToDelete.isNotEmpty) {
+      await _db.deleteTopicsByIds(topicsToDelete);
+    }
+    if (topicsToSave.isNotEmpty) {
+      await _prefs.setBool(_catalogInitializedKey, true);
+      await _db.saveTopics(topicsToSave);
+    }
+    if (topicsToDelete.isNotEmpty || topicsToSave.isNotEmpty) {
+      await _refreshTopics();
+    }
+
+    // 4. Flashcards
+    final remoteCards = <String, ({String topicTitle, Flashcard card})>{};
+    if (remoteSnapshot['flashcards'] is Map) {
+      for (final entry in (remoteSnapshot['flashcards'] as Map).entries) {
+        final topicTitle = entry.key.toString();
+        final list = entry.value;
+        if (list is List) {
+          for (final raw in list.whereType<Map<String, dynamic>>()) {
+            final card = Flashcard.fromJson(raw);
+            if (card.id.isNotEmpty) {
+              remoteCards[card.id] = (topicTitle: topicTitle, card: card);
+            }
+          }
+        }
+      }
+    }
+    final localCards = <String, Flashcard>{};
+    for (final list in flashcards.value.values) {
+      for (final c in list) {
+        localCards[c.id] = c;
+      }
+    }
+    final cardIds = <String>{
+      ...localCards.keys,
+      ...remoteCards.keys,
+      ...(remoteRecordsMeta[SyncCollections.flashcards]?.keys ?? const []),
+    };
+    var cardsTouched = false;
+    for (final id in cardIds) {
+      final hasRemote = remoteCards.containsKey(id);
+      final remoteMetaItem = remoteRecordsMeta[SyncCollections.flashcards]?[id];
+      if (!hasRemote && remoteMetaItem == null) continue;
+      final rMeta = resolveRemoteMeta(SyncCollections.flashcards, id);
+      final lMeta = syncMeta.metaFor(SyncCollections.flashcards, id);
+      if (shouldAcceptRemote(
+        lMeta,
+        rMeta,
+        hasLocalRecord: localCards.containsKey(id),
+        hasRemoteRecord: hasRemote,
+      )) {
+        if (rMeta.isDeleted || !hasRemote) {
+          if (localCards.containsKey(id)) {
+            _flashcardMeta.remove(id);
+            await _db.deleteFlashcard(id);
+            appliedDeletes += 1;
+            cardsTouched = true;
+          }
+          syncMeta.setRecordMetaDirect(SyncCollections.flashcards, id, rMeta);
+        } else {
+          final rec = remoteCards[id]!;
+          final topicTitle = rec.card.topicTitle.isNotEmpty
+              ? rec.card.topicTitle
+              : rec.topicTitle;
+          await _db.saveFlashcard(_mapToFlashcardEntity(rec.card, topicTitle));
+          _flashcardMeta[rec.card.id] = {
+            'box': rec.card.box,
+            'nextReview': rec.card.nextReview.toIso8601String(),
+            'isLearned': rec.card.isLearned,
+          };
+          syncMeta.setRecordMetaDirect(SyncCollections.flashcards, id, rMeta);
+          appliedUpserts += 1;
+          cardsTouched = true;
+        }
+      } else {
+        localWins += 1;
+      }
+    }
+    if (cardsTouched) {
+      await _persistFlashcardMeta();
+      await _refreshFlashcards();
+    }
+
+    // 5. ExamProfiles
+    final remoteProfiles = <String, ExamProfile>{};
+    if (remoteSnapshot['examProfiles'] is List) {
+      for (final raw in (remoteSnapshot['examProfiles'] as List)
+          .whereType<Map<String, dynamic>>()) {
+        final item = ExamProfile.fromJson(raw);
+        if (item.name.trim().isNotEmpty) {
+          remoteProfiles[_profileSyncId(item.name)] = item;
+        }
+      }
+    }
+    final mergedProfiles = <String, ExamProfile>{
+      for (final p in examProfiles.value) _profileSyncId(p.name): p,
+    };
+    final profileIds = <String>{
+      ...mergedProfiles.keys,
+      ...remoteProfiles.keys,
+      ...(remoteRecordsMeta[SyncCollections.examProfiles]?.keys ?? const []),
+    };
+    var profilesTouched = false;
+    for (final id in profileIds) {
+      final hasRemote = remoteProfiles.containsKey(id);
+      final remoteMetaItem =
+          remoteRecordsMeta[SyncCollections.examProfiles]?[id];
+      if (!hasRemote && remoteMetaItem == null) continue;
+      final rMeta = resolveRemoteMeta(SyncCollections.examProfiles, id);
+      final lMeta = syncMeta.metaFor(SyncCollections.examProfiles, id);
+      if (shouldAcceptRemote(
+        lMeta,
+        rMeta,
+        hasLocalRecord: mergedProfiles.containsKey(id),
+        hasRemoteRecord: hasRemote,
+      )) {
+        if (rMeta.isDeleted || !hasRemote) {
+          if (mergedProfiles.remove(id) != null) {
+            appliedDeletes += 1;
+            profilesTouched = true;
+          }
+          syncMeta.setRecordMetaDirect(SyncCollections.examProfiles, id, rMeta);
+        } else {
+          mergedProfiles[id] = remoteProfiles[id]!;
+          syncMeta.setRecordMetaDirect(SyncCollections.examProfiles, id, rMeta);
+          appliedUpserts += 1;
+          profilesTouched = true;
+        }
+      } else {
+        localWins += 1;
+      }
+    }
+    if (profilesTouched) {
+      await _saveExamProfiles(mergedProfiles.values.toList());
+    }
+
+    // 6. WeeklySchedule
+    final remoteBlocks = <String, StudyScheduleBlock>{};
+    if (remoteSnapshot['weeklySchedule'] is List) {
+      for (final raw in (remoteSnapshot['weeklySchedule'] as List)
+          .whereType<Map<String, dynamic>>()) {
+        final item = StudyScheduleBlock.fromJson(raw);
+        if (item.id.isNotEmpty) {
+          remoteBlocks[item.id] = item.copyWith(
+            imagePaths: _normalizeImageRefs(item.imagePaths),
+          );
+        }
+      }
+    }
+    final mergedBlocks = <String, StudyScheduleBlock>{
+      for (final b in weeklySchedule.value) b.id: b,
+    };
+    final blockIds = <String>{
+      ...mergedBlocks.keys,
+      ...remoteBlocks.keys,
+      ...(remoteRecordsMeta[SyncCollections.weeklySchedule]?.keys ?? const []),
+    };
+    var scheduleTouched = false;
+    for (final id in blockIds) {
+      final hasRemote = remoteBlocks.containsKey(id);
+      final remoteMetaItem =
+          remoteRecordsMeta[SyncCollections.weeklySchedule]?[id];
+      if (!hasRemote && remoteMetaItem == null) continue;
+      final rMeta = resolveRemoteMeta(SyncCollections.weeklySchedule, id);
+      final lMeta = syncMeta.metaFor(SyncCollections.weeklySchedule, id);
+      if (shouldAcceptRemote(
+        lMeta,
+        rMeta,
+        hasLocalRecord: mergedBlocks.containsKey(id),
+        hasRemoteRecord: hasRemote,
+      )) {
+        if (rMeta.isDeleted || !hasRemote) {
+          if (mergedBlocks.remove(id) != null) {
+            appliedDeletes += 1;
+            scheduleTouched = true;
+          }
+          syncMeta.setRecordMetaDirect(
+            SyncCollections.weeklySchedule,
+            id,
+            rMeta,
+          );
+        } else {
+          mergedBlocks[id] = remoteBlocks[id]!;
+          syncMeta.setRecordMetaDirect(
+            SyncCollections.weeklySchedule,
+            id,
+            rMeta,
+          );
+          appliedUpserts += 1;
+          scheduleTouched = true;
+        }
+      } else {
+        localWins += 1;
+      }
+    }
+    if (scheduleTouched) {
+      await _saveWeeklySchedule(
+        mergedBlocks.values.toList(),
+        touchSync: false,
+      );
+    }
+
+    // 7. StarredQuestions
+    final remoteStarred = <String, StarredQuestion>{};
+    if (remoteSnapshot['starredQuestions'] is List) {
+      for (final raw in (remoteSnapshot['starredQuestions'] as List)
+          .whereType<Map<String, dynamic>>()) {
+        final item = StarredQuestion.fromJson(raw);
+        remoteStarred[item.id] = item.copyWith(
+          imagePaths: _normalizeImageRefs(item.imagePaths),
+        );
+      }
+    }
+    final mergedStarred = <String, StarredQuestion>{
+      for (final s in starredQuestions.value) s.id: s,
+    };
+    final starredIds = <String>{
+      ...mergedStarred.keys,
+      ...remoteStarred.keys,
+      ...(remoteRecordsMeta[SyncCollections.starredQuestions]?.keys ?? const []),
+    };
+    var starredTouched = false;
+    for (final id in starredIds) {
+      final hasRemote = remoteStarred.containsKey(id);
+      final remoteMetaItem =
+          remoteRecordsMeta[SyncCollections.starredQuestions]?[id];
+      if (!hasRemote && remoteMetaItem == null) continue;
+      final rMeta = resolveRemoteMeta(
+        SyncCollections.starredQuestions,
+        id,
+        fallbackTs: remoteStarred[id]?.createdAt.millisecondsSinceEpoch ?? 1,
+      );
+      final lMeta = syncMeta.metaFor(SyncCollections.starredQuestions, id);
+      if (shouldAcceptRemote(
+        lMeta,
+        rMeta,
+        hasLocalRecord: mergedStarred.containsKey(id),
+        hasRemoteRecord: hasRemote,
+      )) {
+        if (rMeta.isDeleted || !hasRemote) {
+          if (mergedStarred.remove(id) != null) {
+            appliedDeletes += 1;
+            starredTouched = true;
+          }
+          syncMeta.setRecordMetaDirect(
+            SyncCollections.starredQuestions,
+            id,
+            rMeta,
+          );
+        } else {
+          mergedStarred[id] = remoteStarred[id]!;
+          syncMeta.setRecordMetaDirect(
+            SyncCollections.starredQuestions,
+            id,
+            rMeta,
+          );
+          appliedUpserts += 1;
+          starredTouched = true;
+        }
+      } else {
+        localWins += 1;
+      }
+    }
+    if (starredTouched) {
+      final sorted = mergedStarred.values.toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      await _saveStarredQuestions(sorted, touchSync: false);
+    }
+
+    // 8. Notifications
+    final remoteNotifs = <String, AppNotification>{};
+    if (remoteSnapshot['notifications'] is List) {
+      for (final raw in (remoteSnapshot['notifications'] as List)
+          .whereType<Map<String, dynamic>>()) {
+        final item = AppNotification.fromJson(raw);
+        if (item.id.isNotEmpty) {
+          remoteNotifs[item.id] = item;
+        }
+      }
+    }
+    final localNotifs = {for (final n in notifications.value) n.id: n};
+    final notifIds = <String>{
+      ...localNotifs.keys,
+      ...remoteNotifs.keys,
+      ...(remoteRecordsMeta[SyncCollections.notifications]?.keys ?? const []),
+    };
+    var notifsTouched = false;
+    for (final id in notifIds) {
+      final hasRemote = remoteNotifs.containsKey(id);
+      final remoteMetaItem =
+          remoteRecordsMeta[SyncCollections.notifications]?[id];
+      if (!hasRemote && remoteMetaItem == null) continue;
+      final rMeta = resolveRemoteMeta(
+        SyncCollections.notifications,
+        id,
+        fallbackTs: remoteNotifs[id]?.createdAt.millisecondsSinceEpoch ?? 1,
+      );
+      final lMeta = syncMeta.metaFor(SyncCollections.notifications, id);
+      if (shouldAcceptRemote(
+        lMeta,
+        rMeta,
+        hasLocalRecord: localNotifs.containsKey(id),
+        hasRemoteRecord: hasRemote,
+      )) {
+        if (rMeta.isDeleted || !hasRemote) {
+          if (localNotifs.containsKey(id)) {
+            await _db.deleteNotification(id);
+            appliedDeletes += 1;
+            notifsTouched = true;
+          }
+          syncMeta.setRecordMetaDirect(
+            SyncCollections.notifications,
+            id,
+            rMeta,
+          );
+        } else {
+          await _db.addNotification(_mapToNotificationEntity(remoteNotifs[id]!));
+          syncMeta.setRecordMetaDirect(
+            SyncCollections.notifications,
+            id,
+            rMeta,
+          );
+          appliedUpserts += 1;
+          notifsTouched = true;
+        }
+      } else {
+        localWins += 1;
+      }
+    }
+    if (notifsTouched) {
+      await _refreshNotifications();
+    }
+
+    // 9. Study Settings (non-theme, non-secret preferences)
+    if (remoteSettingsUpdatedAt > syncMeta.settingsUpdatedAtMs) {
+      final importedKeysRaw = remoteSnapshot['starredMistakeKeys'];
+      if (importedKeysRaw is List) {
+        final keys = importedKeysRaw
+            .whereType<String>()
+            .map(SyncMetadataStore.normalizeStarredMistakeKey)
+            .where((k) => k.isNotEmpty)
+            .toSet();
+        await _saveStarredMistakeKeys(keys, touchSync: false);
+      }
+
+      if (remoteSnapshot['userName'] is String) {
+        final trimmed = (remoteSnapshot['userName'] as String).trim();
+        userName.value = trimmed;
+        await _prefs.setString(_userNameKey, trimmed);
+      }
+
+      final remoteGoal = remoteSnapshot['dailyGoal'];
+      if (remoteGoal is num) {
+        final clamped = remoteGoal.round().clamp(10, 500);
+        dailyGoal.value = clamped;
+        await _prefs.setInt(_dailyGoalKey, clamped);
+      }
+
+      final remoteExamDate = remoteSnapshot['examDate'] as String?;
+      if (remoteExamDate != null) {
+        final parsed = DateTime.tryParse(remoteExamDate);
+        if (parsed != null) {
+          examDate.value = parsed;
+          await _prefs.setString(_examDateKey, parsed.toIso8601String());
+        }
+      }
+
+      final targetsRaw = remoteSnapshot['aiGoalTargets'];
+      if (targetsRaw is Map) {
+        final targets = <String, int>{};
+        for (final entry in targetsRaw.entries) {
+          final key = entry.key?.toString();
+          final value = entry.value;
+          if (key != null && value is num) targets[key] = value.round();
+        }
+        aiGoalTargets.value = targets;
+        await _prefs.setString(_aiGoalTargetsKey, jsonEncode(targets));
+      }
+
+      if (remoteSnapshot['aiGoalCadence'] is String) {
+        final c = remoteSnapshot['aiGoalCadence'] as String;
+        aiGoalCadence.value = c;
+        await _prefs.setString(_aiGoalCadenceKey, c);
+      }
+      if (remoteSnapshot['aiNotificationsEnabled'] is bool) {
+        final v = remoteSnapshot['aiNotificationsEnabled'] as bool;
+        aiNotificationsEnabled.value = v;
+        await _prefs.setBool(_aiNotificationsEnabledKey, v);
+      }
+      if (remoteSnapshot['aiProgramLast'] is String) {
+        final p = remoteSnapshot['aiProgramLast'] as String;
+        aiProgramLast.value = p;
+        await _prefs.setString(_aiProgramLastKey, p);
+      }
+      if (remoteSnapshot['reminderEnabled'] is bool) {
+        final v = remoteSnapshot['reminderEnabled'] as bool;
+        reminderEnabled.value = v;
+        await _prefs.setBool(_reminderEnabledKey, v);
+      }
+      if (remoteSnapshot['reminderTime'] is String) {
+        final v = remoteSnapshot['reminderTime'] as String;
+        reminderTime.value = v;
+        await _prefs.setString(_reminderTimeKey, v);
+      }
+      if (remoteSnapshot['weeklyPlanEnabled'] is bool) {
+        final v = remoteSnapshot['weeklyPlanEnabled'] as bool;
+        weeklyPlanEnabled.value = v;
+        await _prefs.setBool(_weeklyPlanEnabledKey, v);
+      }
+      if (remoteSnapshot['weeklyPlanTime'] is String) {
+        final v = remoteSnapshot['weeklyPlanTime'] as String;
+        weeklyPlanTime.value = v;
+        await _prefs.setString(_weeklyPlanTimeKey, v);
+      }
+      if (remoteSnapshot['weeklyPlanWeekday'] is num) {
+        final v = (remoteSnapshot['weeklyPlanWeekday'] as num).toInt();
+        weeklyPlanWeekday.value = v;
+        await _prefs.setInt(_weeklyPlanWeekdayKey, v);
+      }
+
+      syncMeta.setSettingsUpdatedAtDirect(remoteSettingsUpdatedAt);
+    }
+
+    await syncMeta.save();
+
+    return SyncMergeResult(
+      appliedRemoteUpserts: appliedUpserts,
+      appliedRemoteDeletes: appliedDeletes,
+      localWinsCount: localWins,
+      referencedMediaFiles: referencedMediaFileNames(),
+    );
+  }
+
+  Future<Uint8List> exportKistasArchiveBytes() async {
+    final archive = Archive();
+    final jsonBytes = utf8.encode(jsonEncode(exportSyncSnapshot()));
+    archive.addFile(ArchiveFile('backup.json', jsonBytes.length, jsonBytes));
+
+    final referenced = referencedMediaFileNames();
+    final manifest = await mediaStore.listMediaManifest();
+    final filesToInclude = <String>{...referenced, ...manifest.keys};
+
+    for (final fileName in filesToInclude) {
+      if (!MediaStoreService.isValidMediaFileName(fileName)) continue;
+      final bytes = await mediaStore.readMediaBytes(fileName);
+      if (bytes == null || bytes.isEmpty) continue;
+      archive.addFile(
+        ArchiveFile(
+          '${MediaStoreService.mediaFolderName}/$fileName',
+          bytes.length,
+          bytes,
+        ),
+      );
+    }
+
+    final encoded = ZipEncoder().encode(archive);
+    if (encoded == null) {
+      throw StateError('ZIP arşivi oluşturulamadı.');
+    }
+    return Uint8List.fromList(encoded);
+  }
+
+  Future<void> importKistasArchiveBytes(Uint8List bytes) async {
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x50 &&
+        bytes[1] == 0x4B &&
+        bytes[2] == 0x03 &&
+        bytes[3] == 0x04) {
+      final archive = ZipDecoder().decodeBytes(bytes);
+      String? backupJson;
+
+      for (final file in archive) {
+        if (!file.isFile) continue;
+        final entryName = file.name.replaceAll(r'\', '/');
+        if (entryName == 'backup.json') {
+          final content = file.content as List<int>;
+          backupJson = utf8.decode(content);
+          continue;
+        }
+        if (entryName.startsWith(MediaStoreService.mediaRefPrefix)) {
+          final fileName =
+              entryName.substring(MediaStoreService.mediaRefPrefix.length);
+          if (!MediaStoreService.isValidMediaFileName(fileName)) {
+            throw FormatException(
+              'Güvenlik nedeniyle geçersiz medya dosya adı reddedildi: $entryName',
+            );
+          }
+          final content = Uint8List.fromList(file.content as List<int>);
+          if (content.isNotEmpty) {
+            await mediaStore.writeValidatedMedia(fileName, content);
+          }
+        }
+      }
+
+      if (backupJson == null) {
+        throw const FormatException('Arşivde backup.json bulunamadı.');
+      }
+      await importData(backupJson);
+      return;
+    }
+
+    final rawJson = utf8.decode(bytes);
+    await importData(rawJson);
+  }
+
+  String exportData() {
+    return jsonEncode(exportSyncSnapshot());
   }
 
   Future<void> importData(String raw) async {
@@ -1119,6 +2226,7 @@ class AppRepository {
     }
 
     await _load();
+    await _seedMissingSyncMetadata();
   }
 
   Future<void> saveTopicUpdate(TopicSummary topic) async {
@@ -1168,12 +2276,14 @@ class AppRepository {
     final trimmed = value.trim();
     userName.value = trimmed;
     await _prefs.setString(_userNameKey, trimmed);
+    await syncMeta.touchSettings();
   }
 
   Future<void> setDailyGoal(int value) async {
     final clamped = value.clamp(10, 500);
     dailyGoal.value = clamped;
     await _prefs.setInt(_dailyGoalKey, clamped);
+    await syncMeta.touchSettings();
   }
 
   Future<void> incrementAiRequestCount() async {
@@ -1210,51 +2320,67 @@ class AppRepository {
   Future<void> setExamDate(DateTime date) async {
     examDate.value = date;
     await _prefs.setString(_examDateKey, date.toIso8601String());
+    await syncMeta.touchSettings();
   }
 
   Future<void> setAiGoalCadence(String cadence) async {
     aiGoalCadence.value = cadence;
     await _prefs.setString(_aiGoalCadenceKey, cadence);
+    await syncMeta.touchSettings();
   }
 
   Future<void> setAiNotificationsEnabled(bool value) async {
     aiNotificationsEnabled.value = value;
     await _prefs.setBool(_aiNotificationsEnabledKey, value);
+    await syncMeta.touchSettings();
   }
 
   Future<void> setAiGoalTargets(Map<String, int> value) async {
     aiGoalTargets.value = value;
     await _prefs.setString(_aiGoalTargetsKey, jsonEncode(value));
+    await syncMeta.touchSettings();
   }
 
   Future<void> setAiGoalUpdatedAt(DateTime? value) async {
     aiGoalUpdatedAt.value = value;
     if (value == null) {
       await _prefs.remove(_aiGoalUpdatedAtKey);
+      await syncMeta.touchSettings();
       return;
     }
     await _prefs.setString(_aiGoalUpdatedAtKey, value.toIso8601String());
+    await syncMeta.touchSettings();
   }
 
   // --- NOTIFICATIONS ---
 
   Future<void> addNotification(AppNotification notification) async {
     await _db.addNotification(_mapToNotificationEntity(notification));
+    await syncMeta.touch(SyncCollections.notifications, notification.id);
     await _refreshNotifications();
   }
 
   Future<void> markNotificationRead(String id) async {
     await _db.markNotificationRead(id);
+    await syncMeta.touch(SyncCollections.notifications, id);
     await _refreshNotifications();
   }
 
   Future<void> markAllNotificationsRead() async {
+    final ids = notifications.value.map((n) => n.id).toList();
     await _db.markAllNotificationsRead();
+    if (ids.isNotEmpty) {
+      await syncMeta.touchAll(SyncCollections.notifications, ids);
+    }
     await _refreshNotifications();
   }
 
   Future<void> clearNotifications() async {
+    final ids = notifications.value.map((n) => n.id).toList();
     await _db.clearNotifications();
+    if (ids.isNotEmpty) {
+      await syncMeta.tombstoneAll(SyncCollections.notifications, ids);
+    }
     await _refreshNotifications();
   }
 
@@ -1269,6 +2395,7 @@ class AppRepository {
     if (value == null) {
       await _prefs.remove(_aiProgramLastKey);
       await _prefs.remove(_aiProgramUpdatedAtKey);
+      await syncMeta.touchSettings();
       return;
     }
     await _prefs.setString(_aiProgramLastKey, value);
@@ -1276,16 +2403,19 @@ class AppRepository {
       _aiProgramUpdatedAtKey,
       aiProgramUpdatedAt.value!.toIso8601String(),
     );
+    await syncMeta.touchSettings();
   }
 
   Future<void> setReminderEnabled(bool value) async {
     reminderEnabled.value = value;
     await _prefs.setBool(_reminderEnabledKey, value);
+    await syncMeta.touchSettings();
   }
 
   Future<void> setReminderTime(String value) async {
     reminderTime.value = value;
     await _prefs.setString(_reminderTimeKey, value);
+    await syncMeta.touchSettings();
   }
 
   Future<void> setReminderLastShown(DateTime? value) async {
@@ -1300,16 +2430,19 @@ class AppRepository {
   Future<void> setWeeklyPlanEnabled(bool value) async {
     weeklyPlanEnabled.value = value;
     await _prefs.setBool(_weeklyPlanEnabledKey, value);
+    await syncMeta.touchSettings();
   }
 
   Future<void> setWeeklyPlanTime(String value) async {
     weeklyPlanTime.value = value;
     await _prefs.setString(_weeklyPlanTimeKey, value);
+    await syncMeta.touchSettings();
   }
 
   Future<void> setWeeklyPlanWeekday(int value) async {
     weeklyPlanWeekday.value = value;
     await _prefs.setInt(_weeklyPlanWeekdayKey, value);
+    await syncMeta.touchSettings();
   }
 
   // --- LOAD ---
@@ -1518,6 +2651,7 @@ class AppRepository {
 
   Future<void> markQuestionAsSolved(String id) async {
     await _db.markQuestionAsSolved(id);
+    await syncMeta.touch(SyncCollections.questionEntries, id);
     await _refreshQuestions();
   }
 
@@ -1793,6 +2927,22 @@ class AppRepository {
   }
 }
 
+class SyncMergeResult {
+  const SyncMergeResult({
+    required this.appliedRemoteUpserts,
+    required this.appliedRemoteDeletes,
+    required this.localWinsCount,
+    required this.referencedMediaFiles,
+  });
+
+  final int appliedRemoteUpserts;
+  final int appliedRemoteDeletes;
+  final int localWinsCount;
+  final Set<String> referencedMediaFiles;
+
+  int get totalRemoteApplied => appliedRemoteUpserts + appliedRemoteDeletes;
+}
+
 class TopicProgress {
   TopicProgress({
     required this.topic,
@@ -1849,13 +2999,15 @@ class TopicProgress {
 }
 
 class AppRepositoryScope extends InheritedWidget {
-  const AppRepositoryScope({
+  AppRepositoryScope({
     super.key,
     required this.repository,
+    LanSyncService? lanSync,
     required super.child,
-  });
+  }) : lanSync = lanSync ?? LanSyncService(repository: repository);
 
   final AppRepository repository;
+  final LanSyncService lanSync;
 
   static AppRepository of(BuildContext context) {
     final scope =
@@ -1866,8 +3018,17 @@ class AppRepositoryScope extends InheritedWidget {
     return scope.repository;
   }
 
+  static LanSyncService syncOf(BuildContext context) {
+    final scope =
+        context.dependOnInheritedWidgetOfExactType<AppRepositoryScope>();
+    if (scope == null) {
+      throw StateError('AppRepositoryScope bulunamadı.');
+    }
+    return scope.lanSync;
+  }
+
   @override
   bool updateShouldNotify(AppRepositoryScope oldWidget) {
-    return oldWidget.repository != repository;
+    return oldWidget.repository != repository || oldWidget.lanSync != lanSync;
   }
 }
