@@ -23,6 +23,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup NuGet (for WebView2)
+        uses: nuget/setup-nuget@v2
+
       - name: Setup Flutter (stable)
         uses: subosito/flutter-action@v2
         with:
@@ -57,3 +60,15 @@ jobs:
           name: kistas-windows-x64
           path: release-artifacts/kistas-windows-x64.zip
           retention-days: 30
+
+      - name: Publish Windows zip to GitHub Releases (latest)
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (gh release view latest 2>$null) {
+            gh release upload latest release-artifacts/kistas-windows-x64.zip --clobber
+          } else {
+            gh release create latest release-artifacts/kistas-windows-x64.zip --title "Kıstas — Son Sürüm (Android + Windows)" --latest
+          }
