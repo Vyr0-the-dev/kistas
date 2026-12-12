@@ -25,6 +25,7 @@ import 'package:kistas/core/sync/lan_sync_service.dart';
 import 'package:kistas/core/sync/sync_metadata_store.dart';
 import 'package:kistas/core/theme/app_theme.dart';
 import 'package:kistas/features/sync/screens/pc_sync_screen.dart';
+import 'package:kistas/features/sync/widgets/qr_code_view.dart';
 
 final Uint8List _kPngA = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -674,7 +675,56 @@ void main() {
       );
     });
 
-    testWidgets('PcSyncScreen renders cleanly in light and dark Atölye Kâğıdı themes', (tester) async {
+    test('builds, parses, and pairs via kistas://pair QR URI with multi-IP failover', () async {
+      await hostSync.startServer(
+        bindAddress: InternetAddress.loopbackIPv4,
+        port: 0,
+        enableDiscovery: false,
+      );
+      final port = hostSync.boundPort;
+      final session = hostSync.startPairingSession();
+
+      // Build QR URI with an unreachable decoy LAN IP first + reachable loopback second
+      final qrUri = hostSync.buildPairingUri(
+        session: session,
+        ipsOverride: const ['192.0.2.99', '127.0.0.1'],
+      );
+      expect(qrUri, startsWith('kistas://pair?'));
+
+      final parsed = LanSyncService.parsePairingUri(qrUri);
+      expect(parsed, isNotNull);
+      expect(parsed!.ips, ['192.0.2.99', '127.0.0.1']);
+      expect(parsed.port, port);
+      expect(parsed.pin, session.pin);
+      expect(parsed.deviceName, 'Ev PC');
+
+      // Malformed URIs must be rejected cleanly
+      expect(LanSyncService.parsePairingUri('https://example.com'), isNull);
+      expect(
+        LanSyncService.parsePairingUri('kistas://pair?ips=127.0.0.1&port=45872&pin=123'),
+        isNull,
+      );
+      expect(
+        LanSyncService.parsePairingUri('kistas://pair?port=45872&pin=123456'),
+        isNull,
+      );
+
+      // Pair directly from QR URI (parallel probe resolves 127.0.0.1 despite decoy IP)
+      final paired = await clientSync.pairFromUri(
+        qrUri,
+        allowDiscoveryFallback: false,
+      );
+      expect(paired.deviceName, 'Ev PC');
+      expect(paired.lastHost, '127.0.0.1');
+      expect(paired.lastPort, port);
+      expect(
+        hostRepo.syncMeta.pairedPeer?.sharedSecret,
+        equals(paired.sharedSecret),
+      );
+    });
+
+    testWidgets('PcSyncScreen renders QR pairing UI cleanly in light and dark Atölye Kâğıdı themes', (tester) async {
+      hostSync.startPairingSession();
       await tester.pumpWidget(
         AppRepositoryScope(
           repository: hostRepo,
@@ -691,12 +741,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('PC ↔ Telefon Senkron'), findsOneWidget);
-      expect(find.text('6 Haneli PIN ile Eşleştir'), findsOneWidget);
+      expect(find.text('QR Kod & PIN ile Eşleştir'), findsOneWidget);
       expect(find.text('Bu Cihaz'), findsOneWidget);
+      expect(find.byType(KistasQrCode), findsOneWidget);
 
       await hostRepo.setTheme('night');
       await tester.pumpAndSettle();
       expect(find.text('PC ↔ Telefon Senkron'), findsOneWidget);
+      expect(find.byType(KistasQrCode), findsOneWidget);
+
+      hostSync.cancelPairingSession();
+      await tester.pump();
     });
   });
 }

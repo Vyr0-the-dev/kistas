@@ -28,6 +28,20 @@ class PairingSession {
   }
 }
 
+class PairingPayload {
+  const PairingPayload({
+    required this.ips,
+    required this.port,
+    required this.pin,
+    this.deviceName = '',
+  });
+
+  final List<String> ips;
+  final int port;
+  final String pin;
+  final String deviceName;
+}
+
 class DiscoveredPeer {
   const DiscoveredPeer({
     required this.deviceId,
@@ -345,6 +359,118 @@ class LanSyncService {
     cancelPairingSession();
     await syncMeta.setPairedPeer(null);
     status.value = status.value.copyWith(clearError: true);
+  }
+
+  String buildPairingUri({
+    required PairingSession session,
+    List<String>? ipsOverride,
+  }) {
+    final rawIps = (ipsOverride ?? status.value.localIps)
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    final ips = rawIps.isEmpty ? const ['127.0.0.1'] : rawIps;
+    return Uri(
+      scheme: 'kistas',
+      host: 'pair',
+      queryParameters: {
+        'v': '1',
+        'ips': ips.join(','),
+        'port': '$boundPort',
+        'pin': session.pin,
+        'name': syncMeta.deviceName,
+      },
+    ).toString();
+  }
+
+  static PairingPayload? parsePairingUri(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.scheme != 'kistas' || uri.host != 'pair') {
+      return null;
+    }
+    final pin = (uri.queryParameters['pin'] ?? '').trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(pin)) return null;
+    final port = int.tryParse((uri.queryParameters['port'] ?? '').trim()) ??
+        defaultHttpPort;
+    if (port < 1024 || port > 65535) return null;
+
+    final ipsRaw = uri.queryParameters['ips'] ?? uri.queryParameters['ip'] ?? '';
+    final ips = ipsRaw
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    if (ips.isEmpty) return null;
+
+    return PairingPayload(
+      ips: ips,
+      port: port,
+      pin: pin,
+      deviceName: (uri.queryParameters['name'] ?? '').trim(),
+    );
+  }
+
+  Future<String?> _findReachableHost(
+    List<String> candidates,
+    int port, {
+    Duration timeout = const Duration(milliseconds: 1600),
+  }) async {
+    if (candidates.length == 1) return candidates.first;
+    final completer = Completer<String?>();
+    var remaining = candidates.length;
+
+    for (final ip in candidates) {
+      Socket.connect(ip, port, timeout: timeout).then((socket) {
+        socket.destroy();
+        if (!completer.isCompleted) {
+          completer.complete(ip);
+        }
+      }).catchError((Object _) {
+        remaining -= 1;
+        if (remaining == 0 && !completer.isCompleted) {
+          completer.complete(null);
+        }
+      });
+    }
+    return completer.future;
+  }
+
+  Future<PairedPeerInfo> pairFromUri(
+    String rawUri, {
+    bool allowDiscoveryFallback = true,
+  }) async {
+    final payload = parsePairingUri(rawUri);
+    if (payload == null) {
+      throw const LanSyncException('Geçersiz Kıstas QR kodu.');
+    }
+
+    var targetHost = await _findReachableHost(payload.ips, payload.port);
+    var targetPort = payload.port;
+
+    if (targetHost == null && allowDiscoveryFallback) {
+      final discovered = await discoverPeers(
+        timeout: const Duration(milliseconds: 1200),
+      );
+      if (discovered.isNotEmpty) {
+        final matched = discovered.firstWhere(
+          (d) =>
+              payload.deviceName.isNotEmpty &&
+              d.deviceName.toLowerCase() == payload.deviceName.toLowerCase(),
+          orElse: () => discovered.first,
+        );
+        targetHost = matched.host;
+        targetPort = matched.port;
+      }
+    }
+
+    targetHost ??= payload.ips.first;
+    return pairWithHost(
+      host: targetHost,
+      port: targetPort,
+      pin: payload.pin,
+    );
   }
 
   // --- CLIENT FLOWS ---

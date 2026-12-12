@@ -12,6 +12,7 @@ import '../../../core/theme/subject_colors.dart';
 import '../../../core/widgets/ai_loading_dialog.dart';
 import '../../../core/widgets/ambient_background.dart';
 import '../../../core/widgets/delete_helpers.dart';
+import '../../../core/widgets/desktop_page_frame.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../../core/widgets/in_app_notice.dart';
 import '../../curriculum/screens/curriculum_hub_screen.dart';
@@ -131,51 +132,54 @@ class _WeeklyScheduleScreenState extends State<WeeklyScheduleScreen> {
       backgroundColor: colors.background,
       body: AmbientBackground(
         child: SafeArea(
-          child: ValueListenableBuilder<List<TopicSummary>>(
-            valueListenable: repository.userTopics,
-            builder: (context, topics, _) {
-              return ValueListenableBuilder<List<StudyScheduleBlock>>(
-                valueListenable: repository.weeklySchedule,
-                builder: (context, _, __) {
-                  final weekBlocks =
-                      repository.scheduleForWeek(_selectedWeekMonday);
-                  final paletteSubjects = _extractSubjectPalette(topics);
-                  final showPalette = _paletteOpen || weekBlocks.isEmpty;
-                  return Column(
-                    children: [
-                      _buildHeader(context, repository, weekBlocks, showPalette),
-                      const SizedBox(height: 8),
-                      _buildWeekNavigator(context),
-                      const SizedBox(height: 8),
-                      _buildDayTabs(context, repository, weekBlocks),
-                      const SizedBox(height: 10),
-                      if (showPalette) ...[
-                        _buildPaletteSection(
-                          context,
-                          repository,
-                          paletteSubjects,
-                          topics,
-                        ),
+          child: DesktopPageFrame(
+            maxWidth: 1120,
+            child: ValueListenableBuilder<List<TopicSummary>>(
+              valueListenable: repository.userTopics,
+              builder: (context, topics, _) {
+                return ValueListenableBuilder<List<StudyScheduleBlock>>(
+                  valueListenable: repository.weeklySchedule,
+                  builder: (context, _, __) {
+                    final weekBlocks =
+                        repository.scheduleForWeek(_selectedWeekMonday);
+                    final paletteSubjects = _extractSubjectPalette(topics);
+                    final showPalette = _paletteOpen || weekBlocks.isEmpty;
+                    return Column(
+                      children: [
+                        _buildHeader(context, repository, weekBlocks, showPalette),
+                        const SizedBox(height: 8),
+                        _buildWeekNavigator(context),
+                        const SizedBox(height: 8),
+                        _buildDayTabs(context, repository, weekBlocks),
                         const SizedBox(height: 10),
+                        if (showPalette) ...[
+                          _buildPaletteSection(
+                            context,
+                            repository,
+                            paletteSubjects,
+                            topics,
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        Expanded(
+                          child: _overviewMode
+                              ? _buildWeeklyOverview(
+                                  context,
+                                  repository,
+                                  topics,
+                                )
+                              : _buildDayDetail(
+                                  context,
+                                  repository,
+                                  topics,
+                                ),
+                        ),
                       ],
-                      Expanded(
-                        child: _overviewMode
-                            ? _buildWeeklyOverview(
-                                context,
-                                repository,
-                                topics,
-                              )
-                            : _buildDayDetail(
-                                context,
-                                repository,
-                                topics,
-                              ),
-                      ),
-                    ],
-                  );
-                },
-              );
-            },
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -223,10 +227,13 @@ class _WeeklyScheduleScreenState extends State<WeeklyScheduleScreen> {
       ),
       child: Row(
         children: [
-          IconButton(
-            onPressed: () => Navigator.of(context).pop(),
-            icon: Icon(Icons.arrow_back_rounded, color: colors.textPrimary),
-          ),
+          if (Navigator.of(context).canPop())
+            IconButton(
+              onPressed: () => Navigator.of(context).pop(),
+              icon: Icon(Icons.arrow_back_rounded, color: colors.textPrimary),
+            )
+          else
+            const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

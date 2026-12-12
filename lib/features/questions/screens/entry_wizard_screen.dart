@@ -12,6 +12,7 @@ import '../../../core/services/media_store_service.dart';
 import '../../../core/services/platform_media_picker.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ambient_background.dart';
+import '../../../core/widgets/desktop_page_frame.dart';
 import '../../../core/widgets/full_screen_photo_viewer.dart';
 import '../../../core/widgets/in_app_notice.dart';
 import '../../curriculum/screens/curriculum_hub_screen.dart';
@@ -190,48 +191,51 @@ class _EntryWizardScreenState extends State<EntryWizardScreen> {
           backgroundColor: AppColors.of(context).background,
           body: AmbientBackground(
             child: SafeArea(
-              child: Column(
-                children: [
-                  _WizardHeader(
-                    title: widget.type == EntryType.question
-                        ? 'Soru Kaydı'
-                        : 'Deneme Kaydı',
-                    onClear: _reset,
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-                    child: _StepProgress(currentStep: _currentStep, totalSteps: 4),
-                  ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                      child: Column(
-                        children: [
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 300),
-                            child: _buildStepContent(
-                              repository,
-                              availableTags,
-                              effectiveTagFilter,
-                              subjects,
-                              topics,
+              child: DesktopPageFrame(
+                maxWidth: 820,
+                child: Column(
+                  children: [
+                    _WizardHeader(
+                      title: widget.type == EntryType.question
+                          ? 'Soru Kaydı'
+                          : 'Deneme Kaydı',
+                      onClear: _reset,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                      child: _StepProgress(currentStep: _currentStep, totalSteps: 4),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                        child: Column(
+                          children: [
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 300),
+                              child: _buildStepContent(
+                                repository,
+                                availableTags,
+                                effectiveTagFilter,
+                                subjects,
+                                topics,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 32),
-                          _BottomActions(
-                            canGoBack: _currentStep > 0,
-                            isLastStep: _currentStep == 3,
-                            onNext: _nextStep,
-                            onBack: _backStep,
-                            onSave: () => _save(repository),
-                            onSaveAndAdd: () => _save(repository, keepOpen: true),
-                          ),
-                          const SizedBox(height: 40),
-                        ],
+                            const SizedBox(height: 32),
+                            _BottomActions(
+                              canGoBack: _currentStep > 0,
+                              isLastStep: _currentStep == 3,
+                              onNext: _nextStep,
+                              onBack: _backStep,
+                              onSave: () => _save(repository),
+                              onSaveAndAdd: () => _save(repository, keepOpen: true),
+                            ),
+                            const SizedBox(height: 40),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -1339,7 +1343,9 @@ class _StopwatchDialogState extends State<_StopwatchDialog> {
     return Dialog(
         backgroundColor: AppColors.of(context).background,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        child: Padding(
+        child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
+            child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1377,6 +1383,7 @@ class _StopwatchDialogState extends State<_StopwatchDialog> {
                     ),
                 ],
             ),
+        ),
         ),
     );
   }
@@ -1430,45 +1437,76 @@ class _BottomActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDesktop = MediaQuery.of(context).size.width >= 720;
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       decoration: BoxDecoration(
         color: AppColors.of(context).background,
         border: Border(top: BorderSide(color: AppColors.of(context).border)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              if (canGoBack) ...[
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: onBack,
-                    child: const Text('Geri'),
+      child: isDesktop
+          ? Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (isLastStep) ...[
+                  TextButton(
+                    onPressed: onSaveAndAdd,
+                    child: const Text('Kaydet ve Bir Tane Daha Ekle'),
+                  ),
+                  const Spacer(),
+                ],
+                if (canGoBack) ...[
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 112),
+                    child: OutlinedButton(
+                      onPressed: onBack,
+                      child: const Text('Geri'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 148),
+                  child: ElevatedButton(
+                    onPressed: isLastStep ? onSave : onNext,
+                    child: Text(isLastStep ? 'Kaydet' : 'İleri'),
                   ),
                 ),
-                const SizedBox(width: 12),
               ],
-              Expanded(
-                flex: 2,
-                child: ElevatedButton(
-                  onPressed: isLastStep ? onSave : onNext,
-                  child: Text(isLastStep ? 'Kaydet' : 'İleri'),
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    if (canGoBack) ...[
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: onBack,
+                          child: const Text('Geri'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton(
+                        onPressed: isLastStep ? onSave : onNext,
+                        child: Text(isLastStep ? 'Kaydet' : 'İleri'),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-          ),
-          if (isLastStep)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: TextButton(
-                onPressed: onSaveAndAdd,
-                child: const Text('Kaydet ve Bir Tane Daha Ekle'),
-              ),
+                if (isLastStep)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: TextButton(
+                      onPressed: onSaveAndAdd,
+                      child: const Text('Kaydet ve Bir Tane Daha Ekle'),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
     );
   }
 }

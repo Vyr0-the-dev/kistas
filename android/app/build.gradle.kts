@@ -93,6 +93,7 @@ android {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
     implementation("androidx.core:core:1.13.1")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }
 
 flutter {

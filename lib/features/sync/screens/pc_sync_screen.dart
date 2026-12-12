@@ -6,16 +6,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/repositories/app_repository.dart';
+import '../../../core/services/qr_scanner_service.dart';
 import '../../../core/sync/lan_sync_service.dart';
 import '../../../core/sync/sync_metadata_store.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/delete_helpers.dart';
+import '../../../core/widgets/desktop_page_frame.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../../core/widgets/in_app_notice.dart';
+import '../widgets/qr_code_view.dart';
 
 class PcSyncScreen extends StatefulWidget {
-  const PcSyncScreen({super.key});
+  const PcSyncScreen({
+    super.key,
+    this.initialPairingUri,
+  });
+
+  final String? initialPairingUri;
 
   @override
   State<PcSyncScreen> createState() => _PcSyncScreenState();
@@ -30,7 +38,7 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
   final _pinController = TextEditingController();
 
   bool _initialized = false;
-  int _pairModeIndex = 0; // 0: PIN Göster, 1: PIN Gir
+  int _pairModeIndex = 0; // 0: QR & PIN Göster, 1: QR Tara / Bağlan
   bool _isScanning = false;
   bool _isPairing = false;
   List<DiscoveredPeer> _discoveredPeers = const [];
@@ -49,14 +57,33 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
         _hostController.text = peer.lastHost;
         _portController.text = '${peer.lastPort}';
       }
+      if (!kIsWeb && Platform.isAndroid && peer == null) {
+        _pairModeIndex = 1;
+      }
       if (sync.status.value.localIps.isEmpty) {
         unawaited(sync.refreshLocalIps());
+      }
+      if (sync.isServerRunning &&
+          sync.status.value.activePairing == null &&
+          peer == null &&
+          _pairModeIndex == 0) {
+        sync.startPairingSession();
       }
       _countdownTicker = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted && sync.status.value.activePairing != null) {
           setState(() {});
         }
       });
+
+      final initialUri = widget.initialPairingUri?.trim();
+      if (initialUri != null && initialUri.startsWith('kistas://pair')) {
+        _pairModeIndex = 1;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(_pairWithQrUri(sync, initialUri));
+          }
+        });
+      }
     }
   }
 
@@ -75,13 +102,17 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
       await sync.syncMeta.setServerEnabled(enable);
       if (enable) {
         await sync.startServer();
+        if (sync.status.value.activePairing == null &&
+            sync.syncMeta.pairedPeer == null) {
+          sync.startPairingSession();
+        }
         if (mounted) {
-          InAppNotice.show(context, 'Yerel senkron sunucusu başlatıldı.');
+          InAppNotice.show(context, 'Yerel Wi-Fi senkron sunucusu açıldı.');
         }
       } else {
         await sync.stopServer();
         if (mounted) {
-          InAppNotice.show(context, 'Yerel senkron sunucusu durduruldu.');
+          InAppNotice.show(context, 'Yerel Wi-Fi senkron sunucusu kapatıldı.');
         }
       }
     } catch (e) {
@@ -91,17 +122,92 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
     }
   }
 
-  Future<void> _startPairingPin(LanSyncService sync) async {
+  Future<void> _startPairingSession(LanSyncService sync) async {
     try {
       if (!sync.isServerRunning) {
         await sync.syncMeta.setServerEnabled(true);
         await sync.startServer();
       }
+      await sync.refreshLocalIps();
       sync.startPairingSession();
     } catch (e) {
       if (mounted) {
-        InAppNotice.show(context, 'PIN oluşturulamadı: $e');
+        InAppNotice.show(context, 'QR kod oluşturulamadı: $e');
       }
+    }
+  }
+
+  Future<void> _scanQrWithCamera(LanSyncService sync) async {
+    if (_isPairing) return;
+    try {
+      final raw = await QrScannerService.scanQrCode();
+      if (!mounted || raw == null || raw.isEmpty) return;
+      await _pairWithQrUri(sync, raw);
+    } catch (e) {
+      if (mounted) {
+        InAppNotice.show(context, 'QR tarama başlatılamadı: $e');
+      }
+    }
+  }
+
+  Future<void> _pasteQrFromClipboard(LanSyncService sync) async {
+    if (_isPairing) return;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text?.trim() ?? '';
+    if (!mounted) return;
+    if (!raw.startsWith('kistas://pair')) {
+      InAppNotice.show(
+        context,
+        'Panoda geçerli bir Kıstas QR bağlantısı bulunamadı.',
+      );
+      return;
+    }
+    await _pairWithQrUri(sync, raw);
+  }
+
+  Future<void> _pairWithQrUri(LanSyncService sync, String rawUri) async {
+    if (_isPairing) return;
+    final payload = LanSyncService.parsePairingUri(rawUri);
+    if (payload == null) {
+      InAppNotice.show(context, 'Geçersiz Kıstas QR kodu.');
+      return;
+    }
+    _hostController.text = payload.ips.first;
+    _portController.text = '${payload.port}';
+    _pinController.text = payload.pin;
+
+    setState(() => _isPairing = true);
+    try {
+      final peer = await sync.pairFromUri(rawUri);
+      _pinController.clear();
+      if (!mounted) return;
+      InAppNotice.show(context, '${peer.deviceName} ile QR eşleştirme tamamlandı.');
+      try {
+        final outcome = await sync.syncWithPeer(
+          hostOverride: peer.lastHost,
+          portOverride: peer.lastPort,
+          allowDiscovery: false,
+        );
+        if (mounted) {
+          InAppNotice.show(
+            context,
+            'İlk eşitleme tamamlandı (${outcome.pushedRecords + outcome.pulledRecords} kayıt, ${outcome.uploadedMedia + outcome.downloadedMedia} görsel).',
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          InAppNotice.show(context, 'Eşleştirildi; ilk senkron bekleniyor: $e');
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        InAppNotice.show(
+          context,
+          'QR eşleştirme başarısız: $e (İki cihazın aynı Wi-Fi ağında olduğundan emin ol.)',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isPairing = false);
     }
   }
 
@@ -117,7 +223,7 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
       if (peers.isEmpty) {
         InAppNotice.show(
           context,
-          'Aynı Wi-Fi ağında açık Kıstas bulunamadı. IP:Port elle girebilirsin.',
+          'Aynı Wi-Fi ağında açık Kıstas bulunamadı. QR kod okutabilir veya IP girebilirsin.',
         );
       }
     } finally {
@@ -195,7 +301,7 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
       context,
       title: 'Eşleşmeyi Kaldır',
       message:
-          '"${peer.deviceName}" cihazı ile paylaşılan yerel güvenlik anahtarı silinecek. Tekrar bağlanmak için yeni PIN gerekecek.',
+          '"${peer.deviceName}" cihazı ile paylaşılan yerel güvenlik anahtarı silinecek. Tekrar bağlanmak için yeni QR veya PIN gerekecek.',
       confirmLabel: 'Kaldır',
     );
     if (!confirmed) return;
@@ -225,11 +331,11 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'IP Adreslerini Yenile',
+            tooltip: 'Ağ Adreslerini Yenile',
             onPressed: sync.refreshLocalIps,
             icon: const Icon(Icons.refresh_rounded),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 8),
         ],
       ),
       body: ValueListenableBuilder<int>(
@@ -241,32 +347,88 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
               final peer = repo.syncMeta.pairedPeer;
               final summary = repo.syncMeta.lastSyncSummary;
 
-              return Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: isWide ? 960 : 680),
-                  child: ListView(
-                    padding: EdgeInsets.fromLTRB(
-                      isWide ? 32 : 16,
-                      12,
-                      isWide ? 32 : 16,
-                      48,
-                    ),
+              return DesktopPageFrame(
+                maxWidth: 1120,
+                desktopHorizontalPadding: 32,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    isWide ? 0 : 16,
+                    12,
+                    isWide ? 0 : 16,
+                    48,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Aynı ev Wi-Fi ağında sıfır bulut ve sıfır hesapla iki yönlü yerel eşitleme.',
+                        'Aynı ev Wi-Fi ağında sıfır bulut, sıfır kablo ve sıfır ADB ile doğrudan iki yönlü eşitleme.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                               color: colors.textSecondary,
                             ),
                       ),
                       const SizedBox(height: 18),
-                      if (peer != null) ...[
-                        _buildPairedCard(context, sync, status, peer, summary),
+                      if (isWide)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              flex: 54,
+                              child: _buildPairingCard(
+                                context,
+                                sync,
+                                status,
+                                isPaired: peer != null,
+                                isWide: true,
+                              ),
+                            ),
+                            const SizedBox(width: 20),
+                            Expanded(
+                              flex: 46,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (peer != null) ...[
+                                    _buildPairedCard(
+                                      context,
+                                      sync,
+                                      status,
+                                      peer,
+                                      summary,
+                                    ),
+                                    const SizedBox(height: 16),
+                                  ],
+                                  _buildLocalDeviceCard(
+                                    context,
+                                    repo,
+                                    sync,
+                                    status,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      else ...[
+                        if (peer != null) ...[
+                          _buildPairedCard(
+                            context,
+                            sync,
+                            status,
+                            peer,
+                            summary,
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        _buildPairingCard(
+                          context,
+                          sync,
+                          status,
+                          isPaired: peer != null,
+                          isWide: false,
+                        ),
                         const SizedBox(height: 16),
+                        _buildLocalDeviceCard(context, repo, sync, status),
                       ],
-                      _buildLocalDeviceCard(context, repo, sync, status),
-                      const SizedBox(height: 16),
-                      _buildPairingCard(context, sync, status, isPaired: peer != null),
                     ],
                   ),
                 ),
@@ -305,7 +467,7 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
                 height: 40,
                 decoration: BoxDecoration(
                   color: colors.primarySoft,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Icon(
                   Icons.devices_rounded,
@@ -336,16 +498,16 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
               ),
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
                   color: colors.primarySoft,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(7),
                 ),
                 child: Text(
                   'HMAC-SHA256',
                   style: AppTypography.mono(
                     color: colors.primary,
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -401,14 +563,14 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
                 child: TextField(
                   controller: _hostController,
                   decoration: const InputDecoration(
-                    labelText: 'Hedef IP (boş bırakılırsa Wi-Fi keşfi)',
-                    hintText: '192.168.1.42 veya 127.0.0.1',
+                    labelText: 'Hedef Wi-Fi IP (opsiyonel)',
+                    hintText: 'Otomatik Wi-Fi keşfi için boş bırak',
                   ),
                 ),
               ),
               const SizedBox(width: 10),
-              Expanded(
-                flex: 1,
+              SizedBox(
+                width: 92,
                 child: TextField(
                   controller: _portController,
                   keyboardType: TextInputType.number,
@@ -418,36 +580,35 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
             ],
           ),
           const SizedBox(height: 14),
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
             children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: status.isSyncing ? null : () => _syncNow(sync),
-                  icon: status.isSyncing
-                      ? SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: colors.onPrimary,
-                          ),
-                        )
-                      : const Icon(Icons.sync_rounded, size: 18),
-                  label: Text(
-                    status.isSyncing
-                        ? 'Senkronize Ediliyor...'
-                        : 'Şimdi Senkronize Et',
-                  ),
+              ElevatedButton.icon(
+                onPressed: status.isSyncing ? null : () => _syncNow(sync),
+                icon: status.isSyncing
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.onPrimary,
+                        ),
+                      )
+                    : const Icon(Icons.sync_rounded, size: 18),
+                label: Text(
+                  status.isSyncing
+                      ? 'Senkronize Ediliyor...'
+                      : 'Şimdi Senkronize Et',
                 ),
               ),
-              const SizedBox(width: 10),
               OutlinedButton.icon(
                 onPressed: () => _confirmUnpair(sync, peer),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: colors.danger,
                   side: BorderSide(color: colors.border),
                 ),
-                icon: const Icon(Icons.link_off_rounded, size: 18),
+                icon: const Icon(Icons.link_off_rounded, size: 17),
                 label: const Text('Eşleşmeyi Kaldır'),
               ),
             ],
@@ -556,12 +717,12 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Yerel Wi-Fi Senkron Sunucusu'),
             subtitle: Text(
-              'Diğer cihazın bu cihaza bağlanıp eşitleme yapabilmesi için açık tut.',
+              'Diğer cihazın QR okutup doğrudan bağlanabilmesi için açık tut.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             value: status.isServerRunning,
@@ -575,7 +736,7 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Yerel Ağ Adresi',
+                      'Yerel Wi-Fi Adresi',
                       style: Theme.of(context).textTheme.labelMedium,
                     ),
                     const SizedBox(height: 3),
@@ -597,7 +758,7 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
                     InAppNotice.show(context, '$addressText panoya kopyalandı.');
                   }
                 },
-                icon: const Icon(Icons.copy_rounded, size: 16),
+                icon: const Icon(Icons.copy_rounded, size: 15),
                 label: const Text('Kopyala'),
               ),
             ],
@@ -605,7 +766,7 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
           if (!kIsWeb && Platform.isWindows) ...[
             const SizedBox(height: 12),
             Text(
-              'İpucu: Windows Güvenlik Duvarı sorarsa "Özel ağlar" seçeneğine izin ver. Kablo ile USB eşitleme için: adb reverse tcp:${status.boundPort} tcp:${status.boundPort}',
+              'Not: İlk bağlantıda Windows Güvenlik Duvarı sorarsa "Özel ağlar (Ev Wi-Fi)" seçeneğine izin ver. Kablo veya ADB gerekmez.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: colors.textMuted,
                   ),
@@ -621,11 +782,15 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
     LanSyncService sync,
     LanSyncStatus status, {
     required bool isPaired,
+    required bool isWide,
   }) {
     final colors = AppColors.of(context);
     final activePin = status.activePairing;
     final primaryIp =
         status.localIps.isNotEmpty ? status.localIps.first : '127.0.0.1';
+    final qrUri = (activePin != null && !activePin.isExpired)
+        ? sync.buildPairingUri(session: activePin)
+        : null;
 
     return GlassPanel(
       padding: const EdgeInsets.all(20),
@@ -634,15 +799,15 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            isPaired ? 'Yeni Cihazla Yeniden Eşleştir' : '6 Haneli PIN ile Eşleştir',
+            isPaired ? 'QR Kod ile Yeniden Eşleştir' : 'QR Kod & PIN ile Eşleştir',
             style: AppTypography.editorial(
               color: colors.textPrimary,
-              fontSize: 20,
+              fontSize: 21,
             ),
           ),
           const SizedBox(height: 4),
           Text(
-            'Bir cihazda tek seferlik PIN üret, diğer cihazdan aynı ağı tarayıp kodu gir.',
+            'Kablo veya ADB gerekmez. Aynı ev Wi-Fi\'ında QR kodu okut; IP, port ve 256-bit anahtar otomatik eşleşir.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 14),
@@ -656,77 +821,96 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
             child: Row(
               children: [
                 _SegmentPill(
-                  label: 'PIN Göster (Sunucu)',
+                  label: 'QR Göster (Bu Cihaz)',
                   selected: _pairModeIndex == 0,
                   onTap: () => setState(() => _pairModeIndex = 0),
                 ),
                 _SegmentPill(
-                  label: 'PIN Gir (Bağlan)',
+                  label: 'QR Tara / Bağlan',
                   selected: _pairModeIndex == 1,
                   onTap: () => setState(() => _pairModeIndex = 1),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
           if (_pairModeIndex == 0) ...[
-            if (activePin != null && !activePin.isExpired) ...[
+            if (activePin != null && !activePin.isExpired && qrUri != null) ...[
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+                padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
                   color: colors.subtleFill,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: colors.border),
                 ),
-                child: Column(
-                  children: [
-                    Text(
-                      '${activePin.pin.substring(0, 3)} ${activePin.pin.substring(3)}',
-                      style: AppTypography.mono(
-                        color: colors.textPrimary,
-                        fontSize: 32,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 4,
+                child: isWide
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          KistasQrCode(data: qrUri, size: 184),
+                          const SizedBox(width: 22),
+                          Expanded(
+                            child: _buildQrDetailsColumn(
+                              context,
+                              colors: colors,
+                              pin: activePin.pin,
+                              remaining: activePin.remaining,
+                              address: '$primaryIp:${status.boundPort}',
+                              qrUri: qrUri,
+                              sync: sync,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          KistasQrCode(data: qrUri, size: 196),
+                          const SizedBox(height: 16),
+                          _buildQrDetailsColumn(
+                            context,
+                            colors: colors,
+                            pin: activePin.pin,
+                            remaining: activePin.remaining,
+                            address: '$primaryIp:${status.boundPort}',
+                            qrUri: qrUri,
+                            sync: sync,
+                            centered: true,
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '$primaryIp:${status.boundPort}  ·  ${_formatDuration(activePin.remaining)} geçerli',
-                      style: AppTypography.mono(
-                        color: colors.textSecondary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-                  ],
-                ),
               ),
-              const SizedBox(height: 12),
-              Row(
+            ] else ...[
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
                 children: [
-                  OutlinedButton(
-                    onPressed: sync.cancelPairingSession,
-                    child: const Text('PIN İptal Et'),
-                  ),
-                  const SizedBox(width: 10),
                   ElevatedButton.icon(
-                    onPressed: () => _startPairingPin(sync),
-                    icon: const Icon(Icons.refresh_rounded, size: 17),
-                    label: const Text('Yeni PIN Üret'),
+                    onPressed: () => _startPairingSession(sync),
+                    icon: const Icon(Icons.qr_code_2_rounded, size: 19),
+                    label: const Text('QR Kod & PIN Oluştur'),
                   ),
                 ],
               ),
-            ] else ...[
-              ElevatedButton.icon(
-                onPressed: () => _startPairingPin(sync),
-                icon: const Icon(Icons.pin_outlined, size: 18),
-                label: const Text('6 Haneli PIN Oluştur'),
-              ),
             ],
           ] else ...[
-            Row(
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
               children: [
+                if (QrScannerService.supportsCameraScan)
+                  ElevatedButton.icon(
+                    onPressed:
+                        _isPairing ? null : () => _scanQrWithCamera(sync),
+                    icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                    label: const Text('Kamera ile QR Tara'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed:
+                      _isPairing ? null : () => _pasteQrFromClipboard(sync),
+                  icon: const Icon(Icons.content_paste_rounded, size: 17),
+                  label: const Text('QR Bağlantısı Yapıştır'),
+                ),
                 OutlinedButton.icon(
                   onPressed: _isScanning ? null : () => _scanPeers(sync),
                   icon: _isScanning
@@ -738,7 +922,7 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
                             color: colors.primary,
                           ),
                         )
-                      : const Icon(Icons.wifi_find_rounded, size: 18),
+                      : const Icon(Icons.wifi_find_rounded, size: 17),
                   label: Text(
                     _isScanning ? 'Ağ Taranıyor...' : 'Wi-Fi\'da Cihaz Ara',
                   ),
@@ -746,7 +930,7 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
               ],
             ),
             if (_discoveredPeers.isNotEmpty) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               for (final found in _discoveredPeers)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
@@ -797,7 +981,16 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
                   ),
                 ),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
+            Divider(color: colors.divider, height: 1),
+            const SizedBox(height: 14),
+            Text(
+              'Veya elle IP & PIN ile bağlan',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.textSecondary,
+                  ),
+            ),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
@@ -811,8 +1004,8 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                Expanded(
-                  flex: 1,
+                SizedBox(
+                  width: 92,
                   child: TextField(
                     controller: _portController,
                     keyboardType: TextInputType.number,
@@ -822,24 +1015,27 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _pinController,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              style: AppTypography.mono(
-                color: colors.textPrimary,
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 3,
-              ),
-              decoration: const InputDecoration(
-                labelText: '6 Haneli Eşleştirme PIN Kodu',
-                hintText: '000000',
-                counterText: '',
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260),
+              child: TextField(
+                controller: _pinController,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                style: AppTypography.mono(
+                  color: colors.textPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 3,
+                ),
+                decoration: const InputDecoration(
+                  labelText: '6 Haneli PIN Kodu',
+                  hintText: '000000',
+                  counterText: '',
+                ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             ElevatedButton.icon(
               onPressed: _isPairing ? null : () => _submitPairWithHost(sync),
               icon: _isPairing
@@ -852,11 +1048,88 @@ class _PcSyncScreenState extends State<PcSyncScreen> {
                       ),
                     )
                   : const Icon(Icons.verified_user_outlined, size: 18),
-              label: Text(_isPairing ? 'Eşleştiriliyor...' : 'Eşleştir ve Senkronize Et'),
+              label: Text(
+                _isPairing ? 'Eşleştiriliyor...' : 'Eşleştir ve Senkronize Et',
+              ),
             ),
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildQrDetailsColumn(
+    BuildContext context, {
+    required AppColorsExtension colors,
+    required String pin,
+    required Duration remaining,
+    required String address,
+    required String qrUri,
+    required LanSyncService sync,
+    bool centered = false,
+  }) {
+    final align = centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
+    return Column(
+      crossAxisAlignment: align,
+      children: [
+        Text(
+          'Telefonundan QR kodu okut',
+          textAlign: centered ? TextAlign.center : TextAlign.start,
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Kıstas içindeki "Kamera ile QR Tara" veya telefonunun kamerasıyla okuttuğunda otomatik bağlanır.',
+          textAlign: centered ? TextAlign.center : TextAlign.start,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 14),
+        Text(
+          '${pin.substring(0, 3)} ${pin.substring(3)}',
+          style: AppTypography.mono(
+            color: colors.textPrimary,
+            fontSize: 28,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 3,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '$address  ·  ${_formatDuration(remaining)} geçerli',
+          style: AppTypography.mono(
+            color: colors.textSecondary,
+            fontSize: 12,
+            fontWeight: FontWeight.w400,
+          ),
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => _startPairingSession(sync),
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Yeni QR'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: qrUri));
+                if (context.mounted) {
+                  InAppNotice.show(context, 'QR eşleştirme bağlantısı kopyalandı.');
+                }
+              },
+              icon: const Icon(Icons.link_rounded, size: 16),
+              label: const Text('Bağlantıyı Kopyala'),
+            ),
+            TextButton(
+              onPressed: sync.cancelPairingSession,
+              child: const Text('İptal'),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

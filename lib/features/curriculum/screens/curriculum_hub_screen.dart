@@ -13,6 +13,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ai_loading_dialog.dart';
 import '../../../core/widgets/ambient_background.dart';
 import '../../../core/widgets/delete_helpers.dart';
+import '../../../core/widgets/desktop_page_frame.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../../core/widgets/in_app_notice.dart';
 
@@ -68,26 +69,29 @@ class _CurriculumHubScreenState extends State<CurriculumHubScreen> {
       backgroundColor: colors.background,
       body: AmbientBackground(
         child: SafeArea(
-          child: Column(
-            children: [
-              _buildHeader(context),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
-                child: _buildTabBar(context),
-              ),
-              Expanded(
-                child: ValueListenableBuilder<List<TopicSummary>>(
-                  valueListenable: repository.userTopics,
-                  builder: (context, existingTopics, _) {
-                    return switch (_activeTab) {
-                      0 => _buildPresetsTab(context, repository, existingTopics),
-                      1 => _buildManualTab(context, repository, existingTopics),
-                      _ => _buildAiTab(context, repository),
-                    };
-                  },
+          child: DesktopPageFrame(
+            maxWidth: 1120,
+            child: Column(
+              children: [
+                _buildHeader(context),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+                  child: _buildTabBar(context),
                 ),
-              ),
-            ],
+                Expanded(
+                  child: ValueListenableBuilder<List<TopicSummary>>(
+                    valueListenable: repository.userTopics,
+                    builder: (context, existingTopics, _) {
+                      return switch (_activeTab) {
+                        0 => _buildPresetsTab(context, repository, existingTopics),
+                        1 => _buildManualTab(context, repository, existingTopics),
+                        _ => _buildAiTab(context, repository),
+                      };
+                    },
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

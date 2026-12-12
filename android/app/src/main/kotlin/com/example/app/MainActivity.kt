@@ -8,6 +8,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.FileProvider
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -16,10 +19,30 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.example.app/alarm"
     private val GEMINI_SHARE_CHANNEL = "com.example.app/gemini_share"
+    private val QR_SCANNER_CHANNEL = "com.example.app/qr_scanner"
     private val GEMINI_PACKAGE = "com.google.android.apps.bard"
     private var mediaPlayer: MediaPlayer? = null
+    private var qrChannel: MethodChannel? = null
+    private var pendingPairingUri: String? = null
     private val handler = Handler(Looper.getMainLooper())
     private var stopRunnable: Runnable? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        capturePairingIntent(intent, notifyFlutter = true)
+    }
+
+    private fun capturePairingIntent(intent: Intent?, notifyFlutter: Boolean) {
+        val data = intent?.data ?: return
+        if (data.scheme == "kistas" && data.host == "pair") {
+            val raw = data.toString()
+            pendingPairingUri = raw
+            if (notifyFlutter) {
+                qrChannel?.invokeMethod("onPairingUri", raw)
+            }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -56,6 +79,37 @@ class MainActivity : FlutterActivity() {
                         val launched = shareImagesAndPromptToGemini(paths, prompt)
                         result.success(mapOf("launchedDirectly" to launched))
                     }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        capturePairingIntent(intent, notifyFlutter = false)
+        val scannerChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, QR_SCANNER_CHANNEL)
+        qrChannel = scannerChannel
+        scannerChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "consumeInitialPairingUri" -> {
+                    val uri = pendingPairingUri
+                    pendingPairingUri = null
+                    result.success(uri)
+                }
+                "scanQrCode" -> {
+                    val options = GmsBarcodeScannerOptions.Builder()
+                        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                        .enableAutoZoom()
+                        .build()
+                    val scanner = GmsBarcodeScanning.getClient(this, options)
+                    scanner.startScan()
+                        .addOnSuccessListener { barcode ->
+                            result.success(barcode.rawValue)
+                        }
+                        .addOnCanceledListener {
+                            result.success(null)
+                        }
+                        .addOnFailureListener { err ->
+                            result.error("QR_SCAN_ERROR", err.localizedMessage ?: "QR tarama başlatılamadı", null)
+                        }
                 }
                 else -> result.notImplemented()
             }

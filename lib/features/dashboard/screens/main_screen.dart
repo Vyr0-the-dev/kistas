@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/repositories/app_repository.dart';
 import '../../../core/services/platform_media_picker.dart';
+import '../../../core/services/qr_scanner_service.dart';
 import '../../../core/sync/lan_sync_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ambient_background.dart';
 import '../../../core/widgets/app_bottom_nav.dart';
+import '../../../core/widgets/desktop_page_frame.dart';
 import '../../../core/widgets/in_app_notice.dart';
 import '../../analysis/screens/analysis_screen.dart';
 import '../../mistakes/screens/mistake_gallery_screen.dart';
@@ -47,6 +51,34 @@ class _MainScreenState extends State<MainScreen> {
     GlobalKey<NavigatorState>(),
     GlobalKey<NavigatorState>(),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(QrScannerService.initDeepLinks());
+    QrScannerService.pendingPairingUri.addListener(_handleIncomingPairingUri);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handleIncomingPairingUri();
+    });
+  }
+
+  @override
+  void dispose() {
+    QrScannerService.pendingPairingUri
+        .removeListener(_handleIncomingPairingUri);
+    super.dispose();
+  }
+
+  void _handleIncomingPairingUri() {
+    if (!mounted) return;
+    final uri = QrScannerService.takePendingPairingUri();
+    if (uri == null || uri.isEmpty) return;
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PcSyncScreen(initialPairingUri: uri),
+      ),
+    );
+  }
 
   Future<bool> _onWillPop() async {
     final NavigatorState? currentState =
@@ -116,12 +148,48 @@ class _MainScreenState extends State<MainScreen> {
       index: effectiveIndex,
       children: [
         _buildTab(0, const HomeScreen()),
-        _buildTab(1, const TopicSummariesScreen()),
-        _buildTab(2, const QuickAddScreen()),
-        _buildTab(3, const AnalysisScreen()),
-        _buildTab(4, const ProfileScreen()),
-        _buildTab(5, const WeeklyScheduleScreen()),
-        _buildTab(6, const MistakeGalleryScreen()),
+        _buildTab(
+          1,
+          const DesktopPageFrame(
+            maxWidth: 1120,
+            child: TopicSummariesScreen(),
+          ),
+        ),
+        _buildTab(
+          2,
+          const DesktopPageFrame(
+            maxWidth: 820,
+            child: QuickAddScreen(),
+          ),
+        ),
+        _buildTab(
+          3,
+          const DesktopPageFrame(
+            maxWidth: 1120,
+            child: AnalysisScreen(),
+          ),
+        ),
+        _buildTab(
+          4,
+          const DesktopPageFrame(
+            maxWidth: 1080,
+            child: ProfileScreen(),
+          ),
+        ),
+        _buildTab(
+          5,
+          const DesktopPageFrame(
+            maxWidth: 1120,
+            child: WeeklyScheduleScreen(),
+          ),
+        ),
+        _buildTab(
+          6,
+          const DesktopPageFrame(
+            maxWidth: 1120,
+            child: MistakeGalleryScreen(),
+          ),
+        ),
       ],
     );
 

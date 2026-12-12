@@ -17,6 +17,7 @@ import '../../../core/services/gemini_client.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/sync/lan_sync_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ai_loading_dialog.dart';
 import '../../../core/widgets/delete_helpers.dart';
 import '../../../core/widgets/glass_panel.dart';
@@ -61,305 +62,419 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _userNameController.text = repository.userName.value;
     }
 
+    final isDesktop = MediaQuery.of(context).size.width >= 900;
+
+    final syncCard = ValueListenableBuilder<int>(
+      valueListenable: repository.syncMeta.version,
+      builder: (context, _, _) {
+        final lanSync = AppRepositoryScope.syncOf(context);
+        return ValueListenableBuilder<LanSyncStatus>(
+          valueListenable: lanSync.status,
+          builder: (context, syncStatus, _) {
+            final peer = repository.syncMeta.pairedPeer;
+            final statusSubtitle = peer != null
+                ? '${peer.deviceName} bağlı • Yerel Wi-Fi'
+                : (syncStatus.isServerRunning
+                    ? 'Yerel sunucu açık • QR veya PIN ile eşleştir'
+                    : 'Aynı Wi-Fi\'da sıfır bulut iki yönlü eşitleme');
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: InkWell(
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const PcSyncScreen(),
+                  ),
+                ),
+                borderRadius: BorderRadius.circular(18),
+                child: GlassPanel(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: AppColors.of(context).primarySoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          Icons.qr_code_2_rounded,
+                          color: AppColors.of(context).primary,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'PC ↔ Telefon Senkron',
+                              style: TextStyle(
+                                color: AppColors.of(context).textPrimary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              statusSubtitle,
+                              style: TextStyle(
+                                color: AppColors.of(context).textSecondary,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: AppColors.of(context).textMuted,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    final personalGoalsSection = ValueListenableBuilder<int>(
+      valueListenable: repository.dailyGoal,
+      builder: (context, goal, _) {
+        return _buildCollapsibleSection(
+          context,
+          title: 'Kişisel Hedefler',
+          subtitle: 'Günlük $goal soru',
+          icon: Icons.person_outline,
+          initiallyExpanded: isDesktop,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _userNameController,
+                    decoration: const InputDecoration(
+                      labelText: 'Görünen İsim (Opsiyonel)',
+                      hintText: 'Örn: Ahmet',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: () async {
+                    await repository.setUserName(_userNameController.text);
+                    if (context.mounted) {
+                      _showSnack(context, 'İsim kaydedildi.');
+                    }
+                  },
+                  child: const Text('Kaydet'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            _buildActivityHeatmap(context, repository),
+            const SizedBox(height: 24),
+            _GoalRow(
+              value: goal,
+              onDecrease: () => repository.setDailyGoal(goal - 5),
+              onIncrease: () => repository.setDailyGoal(goal + 5),
+            ),
+            Divider(color: AppColors.of(context).divider, height: 24),
+            ValueListenableBuilder<DateTime>(
+              valueListenable: repository.examDate,
+              builder: (context, examDate, _) {
+                return _ExamDateRow(
+                  value: examDate,
+                  onTap: () => _selectExamDate(context, repository, examDate),
+                );
+              },
+            ),
+          ],
+        );
+      },
+    );
+
+    final curriculumSection = ValueListenableBuilder<List<ExamProfile>>(
+      valueListenable: repository.examProfiles,
+      builder: (context, profiles, _) {
+        return _buildCollapsibleSection(
+          context,
+          title: 'Dersler, Sınav Profilleri & Program',
+          subtitle: profiles.isEmpty
+              ? 'Hazır paket ekle veya net kuralı seç'
+              : '${profiles.length} profil aktif',
+          icon: Icons.school_outlined,
+          children: [
+            _ProfileAction(
+              title: 'Ders & Müfredat Merkezi',
+              subtitle: 'KPSS, TYT, AYT, YDS, özel ders & AI oluşturucu',
+              icon: Icons.auto_stories_outlined,
+              onTap: () => Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute(
+                  builder: (_) => const CurriculumHubScreen(),
+                ),
+              ),
+            ),
+            Divider(color: AppColors.of(context).divider, height: 16),
+            _ProfileAction(
+              title: 'Haftalık Ders Programı',
+              subtitle: 'Sürükle-bırak haftalık çalışma takvimi',
+              icon: Icons.calendar_month_outlined,
+              onTap: () => Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute(
+                  builder: (_) => const WeeklyScheduleScreen(),
+                ),
+              ),
+            ),
+            if (profiles.isNotEmpty) ...[
+              Divider(color: AppColors.of(context).divider, height: 20),
+              Text(
+                'Sınav Profilleri & Net Kuralları',
+                style: TextStyle(
+                  color: AppColors.of(context).textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ...profiles.map((profile) => _ExamProfileRow(
+                    profile: profile,
+                    onEdit: () => _editExamProfile(
+                      context,
+                      repository,
+                      profile,
+                    ),
+                  )),
+            ],
+          ],
+        );
+      },
+    );
+
+    final aiSection = ValueListenableBuilder<String>(
+      valueListenable: repository.geminiApiKey,
+      builder: (context, apiKey, _) {
+        return _buildCollapsibleSection(
+          context,
+          title: 'AI Asistanı (Gemini)',
+          subtitle: apiKey.isEmpty ? 'API anahtarı eklenmedi' : 'Bağlı',
+          icon: Icons.auto_awesome_outlined,
+          children: [
+            _AiConfigurationSection(
+              controller: _apiKeyController,
+              repository: repository,
+            ),
+            Divider(color: AppColors.of(context).divider, height: 32),
+            _AiUsageTracker(repository: repository),
+            Divider(color: AppColors.of(context).divider, height: 32),
+            _AiGoalSection(repository: repository),
+          ],
+        );
+      },
+    );
+
+    final notificationsSection = ValueListenableBuilder<bool>(
+      valueListenable: repository.reminderEnabled,
+      builder: (context, dailyOn, _) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: repository.weeklyPlanEnabled,
+          builder: (context, weeklyOn, __) {
+            final status = dailyOn && weeklyOn
+                ? 'Günlük ve haftalık açık'
+                : dailyOn
+                    ? 'Günlük hatırlatıcı açık'
+                    : weeklyOn
+                        ? 'Haftalık plan açık'
+                        : 'Kapalı';
+            return _buildCollapsibleSection(
+              context,
+              title: 'Bildirimler',
+              subtitle: status,
+              icon: Icons.notifications_none_outlined,
+              children: [
+                _ReminderSection(repository: repository),
+                Divider(color: AppColors.of(context).divider, height: 28),
+                _WeeklyPlanSection(repository: repository),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    final themeSection = ValueListenableBuilder<String>(
+      valueListenable: repository.themeKey,
+      builder: (context, themeKey, _) {
+        final palette = AppColors.resolvePalette(themeKey);
+        return _buildCollapsibleSection(
+          context,
+          title: 'Görünüm & Tema',
+          subtitle:
+              '${palette.name} • ${palette.isDark ? 'Gece Modu' : 'Gündüz Modu'}',
+          icon: Icons.palette_outlined,
+          initiallyExpanded: isDesktop,
+          children: [
+            _ThemeGrid(
+              currentTheme: themeKey,
+              onThemeSelected: repository.setTheme,
+            ),
+          ],
+        );
+      },
+    );
+
+    final dataSection = _buildCollapsibleSection(
+      context,
+      title: 'Veri Yönetimi',
+      subtitle: 'Yedekle, geri yükle veya sıfırla',
+      icon: Icons.storage_outlined,
+      children: [
+        _ProfileAction(
+          title: 'Tam Yedek Oluştur (.kistas)',
+          subtitle: 'Kayıtlar ve soru fotoğrafları tek arşivde',
+          icon: Icons.archive_outlined,
+          onTap: () => _exportFullKistasBackup(context, repository),
+        ),
+        Divider(color: AppColors.of(context).divider, height: 16),
+        _ProfileAction(
+          title: 'JSON Yedek Oluştur',
+          subtitle: 'Yalnızca metin verilerini dışa aktar',
+          icon: Icons.cloud_upload_outlined,
+          onTap: () => _exportBackup(context, repository),
+        ),
+        Divider(color: AppColors.of(context).divider, height: 16),
+        _ProfileAction(
+          title: 'Yedek Yükle (.kistas / .json)',
+          subtitle: 'Arşivden veya eski JSON dosyasından geri yükle',
+          icon: Icons.cloud_download_outlined,
+          onTap: () => _importBackup(context, repository),
+        ),
+        Divider(color: AppColors.of(context).divider, height: 16),
+        _ProfileAction(
+          title: 'Verileri Sıfırla',
+          subtitle: 'Tüm kayıtları kalıcı olarak sil',
+          icon: Icons.delete_forever_outlined,
+          iconColor: AppColors.of(context).danger,
+          onTap: () => _confirmReset(context, repository),
+        ),
+      ],
+    );
+
+    if (isDesktop) {
+      final colors = AppColors.of(context);
+      return SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(4, 24, 4, 48),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Profil ve Ayarlar',
+                          style: AppTypography.editorial(
+                            color: colors.textPrimary,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Yerel senkronizasyon, hedefler, tema ve yedekleme tercihleri.',
+                          style: TextStyle(
+                            color: colors.textSecondary,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  FutureBuilder<PackageInfo>(
+                    future: PackageInfo.fromPlatform(),
+                    builder: (context, snapshot) {
+                      final version = snapshot.data?.version ?? '1.0.0';
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.surface,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: colors.border),
+                        ),
+                        child: Text(
+                          'Kıstas v$version',
+                          style: AppTypography.mono(
+                            color: colors.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Divider(color: colors.border, height: 1),
+              const SizedBox(height: 20),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 52,
+                    child: Column(
+                      children: [
+                        syncCard,
+                        personalGoalsSection,
+                        curriculumSection,
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 20),
+                  Expanded(
+                    flex: 48,
+                    child: Column(
+                      children: [
+                        themeSection,
+                        aiSection,
+                        notificationsSection,
+                        dataSection,
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 24, 20, 140),
         children: [
           _buildBranding(context),
           const SizedBox(height: 16),
-          ValueListenableBuilder<int>(
-            valueListenable: repository.syncMeta.version,
-            builder: (context, _, _) {
-              final lanSync = AppRepositoryScope.syncOf(context);
-              return ValueListenableBuilder<LanSyncStatus>(
-                valueListenable: lanSync.status,
-                builder: (context, syncStatus, _) {
-                  final peer = repository.syncMeta.pairedPeer;
-                  final statusSubtitle = peer != null
-                      ? '${peer.deviceName} bağlı • Yerel Wi-Fi'
-                      : (syncStatus.isServerRunning
-                          ? 'Yerel sunucu açık • PIN ile eşleştir'
-                          : 'Aynı Wi-Fi\'da sıfır bulut iki yönlü eşitleme');
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: InkWell(
-                      onTap: () => Navigator.of(context, rootNavigator: true).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const PcSyncScreen(),
-                        ),
-                      ),
-                      borderRadius: BorderRadius.circular(18),
-                      child: GlassPanel(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 14,
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: AppColors.of(context).primarySoft,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                Icons.sync_rounded,
-                                color: AppColors.of(context).primary,
-                                size: 20,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'PC ↔ Telefon Senkron',
-                                    style: TextStyle(
-                                      color: AppColors.of(context).textPrimary,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    statusSubtitle,
-                                    style: TextStyle(
-                                      color: AppColors.of(context).textSecondary,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              color: AppColors.of(context).textMuted,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-          ValueListenableBuilder<int>(
-            valueListenable: repository.dailyGoal,
-            builder: (context, goal, _) {
-              return _buildCollapsibleSection(
-                context,
-                title: 'Kişisel Hedefler',
-                subtitle: 'Günlük $goal soru',
-                icon: Icons.person_outline,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _userNameController,
-                          decoration: const InputDecoration(
-                            labelText: 'Görünen İsim (Opsiyonel)',
-                            hintText: 'Örn: Ahmet',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton(
-                        onPressed: () async {
-                          await repository.setUserName(_userNameController.text);
-                          if (context.mounted) {
-                            _showSnack(context, 'İsim kaydedildi.');
-                          }
-                        },
-                        child: const Text('Kaydet'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  _buildActivityHeatmap(context, repository),
-                  const SizedBox(height: 24),
-                  _GoalRow(
-                    value: goal,
-                    onDecrease: () => repository.setDailyGoal(goal - 5),
-                    onIncrease: () => repository.setDailyGoal(goal + 5),
-                  ),
-                  Divider(color: AppColors.of(context).divider, height: 24),
-                  ValueListenableBuilder<DateTime>(
-                    valueListenable: repository.examDate,
-                    builder: (context, examDate, _) {
-                      return _ExamDateRow(
-                        value: examDate,
-                        onTap: () => _selectExamDate(context, repository, examDate),
-                      );
-                    },
-                  ),
-                ],
-              );
-            },
-          ),
-          ValueListenableBuilder<List<ExamProfile>>(
-            valueListenable: repository.examProfiles,
-            builder: (context, profiles, _) {
-              return _buildCollapsibleSection(
-                context,
-                title: 'Dersler, Sınav Profilleri & Program',
-                subtitle: profiles.isEmpty
-                    ? 'Hazır paket ekle veya net kuralı seç'
-                    : '${profiles.length} profil aktif',
-                icon: Icons.school_outlined,
-                children: [
-                  _ProfileAction(
-                    title: 'Ders & Müfredat Merkezi',
-                    subtitle: 'KPSS, TYT, AYT, YDS, özel ders & AI oluşturucu',
-                    icon: Icons.auto_stories_outlined,
-                    onTap: () => Navigator.of(context, rootNavigator: true).push(
-                      MaterialPageRoute(
-                        builder: (_) => const CurriculumHubScreen(),
-                      ),
-                    ),
-                  ),
-                  Divider(color: AppColors.of(context).divider, height: 16),
-                  _ProfileAction(
-                    title: 'Haftalık Ders Programı',
-                    subtitle: 'Sürükle-bırak haftalık çalışma takvimi',
-                    icon: Icons.calendar_month_outlined,
-                    onTap: () => Navigator.of(context, rootNavigator: true).push(
-                      MaterialPageRoute(
-                        builder: (_) => const WeeklyScheduleScreen(),
-                      ),
-                    ),
-                  ),
-                  if (profiles.isNotEmpty) ...[
-                    Divider(color: AppColors.of(context).divider, height: 20),
-                    Text(
-                      'Sınav Profilleri & Net Kuralları',
-                      style: TextStyle(
-                        color: AppColors.of(context).textSecondary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    ...profiles.map((profile) => _ExamProfileRow(
-                          profile: profile,
-                          onEdit: () => _editExamProfile(
-                            context,
-                            repository,
-                            profile,
-                          ),
-                        )),
-                  ],
-                ],
-              );
-            },
-          ),
-          ValueListenableBuilder<String>(
-            valueListenable: repository.geminiApiKey,
-            builder: (context, apiKey, _) {
-              return _buildCollapsibleSection(
-                context,
-                title: 'AI Asistanı (Gemini)',
-                subtitle: apiKey.isEmpty ? 'API anahtarı eklenmedi' : 'Bağlı',
-                icon: Icons.auto_awesome_outlined,
-                children: [
-                  _AiConfigurationSection(
-                    controller: _apiKeyController,
-                    repository: repository,
-                  ),
-                  Divider(color: AppColors.of(context).divider, height: 32),
-                  _AiUsageTracker(repository: repository),
-                  Divider(color: AppColors.of(context).divider, height: 32),
-                  _AiGoalSection(repository: repository),
-                ],
-              );
-            },
-          ),
-          ValueListenableBuilder<bool>(
-            valueListenable: repository.reminderEnabled,
-            builder: (context, dailyOn, _) {
-              return ValueListenableBuilder<bool>(
-                valueListenable: repository.weeklyPlanEnabled,
-                builder: (context, weeklyOn, __) {
-                  final status = dailyOn && weeklyOn
-                      ? 'Günlük ve haftalık açık'
-                      : dailyOn
-                          ? 'Günlük hatırlatıcı açık'
-                          : weeklyOn
-                              ? 'Haftalık plan açık'
-                              : 'Kapalı';
-                  return _buildCollapsibleSection(
-                    context,
-                    title: 'Bildirimler',
-                    subtitle: status,
-                    icon: Icons.notifications_none_outlined,
-                    children: [
-                      _ReminderSection(repository: repository),
-                      Divider(color: AppColors.of(context).divider, height: 28),
-                      _WeeklyPlanSection(repository: repository),
-                    ],
-                  );
-                },
-              );
-            },
-          ),
-          ValueListenableBuilder<String>(
-            valueListenable: repository.themeKey,
-            builder: (context, themeKey, _) {
-              final palette = AppColors.resolvePalette(themeKey);
-              return _buildCollapsibleSection(
-                context,
-                title: 'Görünüm & Tema',
-                subtitle:
-                    '${palette.name} • ${palette.isDark ? 'Gece Modu' : 'Gündüz Modu'}',
-                icon: Icons.palette_outlined,
-                children: [
-                  _ThemeGrid(
-                    currentTheme: themeKey,
-                    onThemeSelected: repository.setTheme,
-                  ),
-                ],
-              );
-            },
-          ),
-          _buildCollapsibleSection(
-            context,
-            title: 'Veri Yönetimi',
-            subtitle: 'Yedekle, geri yükle veya sıfırla',
-            icon: Icons.storage_outlined,
-            children: [
-              _ProfileAction(
-                title: 'Tam Yedek Oluştur (.kistas)',
-                subtitle: 'Kayıtlar ve soru fotoğrafları tek arşivde',
-                icon: Icons.archive_outlined,
-                onTap: () => _exportFullKistasBackup(context, repository),
-              ),
-              Divider(color: AppColors.of(context).divider, height: 16),
-              _ProfileAction(
-                title: 'JSON Yedek Oluştur',
-                subtitle: 'Yalnızca metin verilerini dışa aktar',
-                icon: Icons.cloud_upload_outlined,
-                onTap: () => _exportBackup(context, repository),
-              ),
-              Divider(color: AppColors.of(context).divider, height: 16),
-              _ProfileAction(
-                title: 'Yedek Yükle (.kistas / .json)',
-                subtitle: 'Arşivden veya eski JSON dosyasından geri yükle',
-                icon: Icons.cloud_download_outlined,
-                onTap: () => _importBackup(context, repository),
-              ),
-              Divider(color: AppColors.of(context).divider, height: 16),
-              _ProfileAction(
-                title: 'Verileri Sıfırla',
-                subtitle: 'Tüm kayıtları kalıcı olarak sil',
-                icon: Icons.delete_forever_outlined,
-                iconColor: AppColors.of(context).danger,
-                onTap: () => _confirmReset(context, repository),
-              ),
-            ],
-          ),
+          syncCard,
+          personalGoalsSection,
+          curriculumSection,
+          aiSection,
+          notificationsSection,
+          themeSection,
+          dataSection,
         ],
       ),
     );
@@ -411,6 +526,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     String? subtitle,
     required IconData icon,
     required List<Widget> children,
+    bool initiallyExpanded = false,
   }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -419,6 +535,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         child: Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
+            initiallyExpanded: initiallyExpanded,
             leading: Icon(icon, color: AppColors.of(context).primaryLight, size: 22),
             title: Text(
               title,

@@ -181,50 +181,107 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                       ),
                     ),
                   ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
-                      child: _ModeSelector(
-                        mode: activeMode,
-                        examsEnabled: true,
-                        questionsEnabled: true,
-                        onChanged: (mode) => setState(() => _mode = mode),
-                      ),
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: colors.subtleFill,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: colors.border),
-                        ),
+                  if (MediaQuery.of(context).size.width >= 820)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
                         child: Row(
                           children: [
-                            _SubTabChip(
-                              label: 'Özet',
-                              active: _activeTab == 0,
-                              onTap: () => setState(() => _activeTab = 0),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 320),
+                              child: _ModeSelector(
+                                mode: activeMode,
+                                examsEnabled: true,
+                                questionsEnabled: true,
+                                onChanged: (mode) =>
+                                    setState(() => _mode = mode),
+                              ),
                             ),
-                            _SubTabChip(
-                              label:
-                                  'Kayıtlar (${activeMode == AnalysisMode.exams ? examsFiltered.length : questionFiltered.length})',
-                              active: _activeTab == 1,
-                              onTap: () => setState(() => _activeTab = 1),
-                            ),
-                            _SubTabChip(
-                              label: 'AI Koç',
-                              active: _activeTab == 2,
-                              onTap: () => setState(() => _activeTab = 2),
+                            const Spacer(),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 360),
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: colors.subtleFill,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: colors.border),
+                                ),
+                                child: Row(
+                                  children: [
+                                    _SubTabChip(
+                                      label: 'Özet',
+                                      active: _activeTab == 0,
+                                      onTap: () =>
+                                          setState(() => _activeTab = 0),
+                                    ),
+                                    _SubTabChip(
+                                      label:
+                                          'Kayıtlar (${activeMode == AnalysisMode.exams ? examsFiltered.length : questionFiltered.length})',
+                                      active: _activeTab == 1,
+                                      onTap: () =>
+                                          setState(() => _activeTab = 1),
+                                    ),
+                                    _SubTabChip(
+                                      label: 'AI Koç',
+                                      active: _activeTab == 2,
+                                      onTap: () =>
+                                          setState(() => _activeTab = 2),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ],
                         ),
                       ),
+                    )
+                  else ...[
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+                        child: _ModeSelector(
+                          mode: activeMode,
+                          examsEnabled: true,
+                          questionsEnabled: true,
+                          onChanged: (mode) => setState(() => _mode = mode),
+                        ),
+                      ),
                     ),
-                  ),
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: colors.subtleFill,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: colors.border),
+                          ),
+                          child: Row(
+                            children: [
+                              _SubTabChip(
+                                label: 'Özet',
+                                active: _activeTab == 0,
+                                onTap: () => setState(() => _activeTab = 0),
+                              ),
+                              _SubTabChip(
+                                label:
+                                    'Kayıtlar (${activeMode == AnalysisMode.exams ? examsFiltered.length : questionFiltered.length})',
+                                active: _activeTab == 1,
+                                onTap: () => setState(() => _activeTab = 1),
+                              ),
+                              _SubTabChip(
+                                label: 'AI Koç',
+                                active: _activeTab == 2,
+                                onTap: () => setState(() => _activeTab = 2),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   if (_hasActiveFilters)
                     SliverToBoxAdapter(
                       child: Padding(

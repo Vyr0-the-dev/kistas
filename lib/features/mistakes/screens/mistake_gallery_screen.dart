@@ -10,6 +10,7 @@ import 'package:kistas/core/services/platform_media_picker.dart';
 import 'package:kistas/core/theme/app_colors.dart';
 import 'package:kistas/core/theme/subject_colors.dart';
 import 'package:kistas/core/widgets/delete_helpers.dart';
+import 'package:kistas/core/widgets/desktop_page_frame.dart';
 import 'package:kistas/core/widgets/full_screen_photo_viewer.dart';
 import 'package:kistas/core/widgets/glass_panel.dart';
 import 'package:kistas/core/widgets/in_app_notice.dart';
@@ -76,23 +77,33 @@ class _MistakeGalleryScreenState extends State<MistakeGalleryScreen> {
                         ? 'Hata Defteri'
                         : 'Yıldızlı Kasa');
 
+                final canNavigateBack = (_selectedTopic != null &&
+                        widget.topicFilter == null) ||
+                    Navigator.of(context).canPop();
+
                 return Scaffold(
                   backgroundColor: colors.background,
                   appBar: AppBar(
                     backgroundColor: Colors.transparent,
                     title: Text(titleText),
-                    centerTitle: true,
-                    leading: IconButton(
-                      icon: const Icon(Icons.arrow_back),
-                      onPressed: () {
-                        if (_selectedTopic != null &&
-                            widget.topicFilter == null) {
-                          setState(() => _selectedTopic = null);
-                        } else {
-                          Navigator.pop(context);
-                        }
-                      },
-                    ),
+                    centerTitle: !canNavigateBack &&
+                        MediaQuery.of(context).size.width >= 900
+                        ? false
+                        : true,
+                    automaticallyImplyLeading: false,
+                    leading: canNavigateBack
+                        ? IconButton(
+                            icon: const Icon(Icons.arrow_back),
+                            onPressed: () {
+                              if (_selectedTopic != null &&
+                                  widget.topicFilter == null) {
+                                setState(() => _selectedTopic = null);
+                              } else {
+                                Navigator.pop(context);
+                              }
+                            },
+                          )
+                        : null,
                     actions: [
                       if (mistakeItems.isNotEmpty || starredItems.isNotEmpty)
                         IconButton(
@@ -132,29 +143,32 @@ class _MistakeGalleryScreenState extends State<MistakeGalleryScreen> {
                       ),
                     ],
                   ),
-                  body: Column(
-                    children: [
-                      if (_selectedTopic == null)
-                        _buildVaultTabBar(
-                          colors,
-                          mistakeCount: mistakeItems.length,
-                          starredCount: starredItems.length,
+                  body: DesktopPageFrame(
+                    maxWidth: 1120,
+                    child: Column(
+                      children: [
+                        if (_selectedTopic == null)
+                          _buildVaultTabBar(
+                            colors,
+                            mistakeCount: mistakeItems.length,
+                            starredCount: starredItems.length,
+                          ),
+                        if (_selectedTopic == null && activeItems.isNotEmpty)
+                          _buildViewModeStrip(colors, activeItems.length),
+                        Expanded(
+                          child: activeItems.isEmpty
+                              ? _buildEmptyState(context, colors)
+                              : (_selectedTopic != null || _showAllPhotos)
+                                  ? _buildPhotoGrid(
+                                      context,
+                                      repository,
+                                      activeItems,
+                                      starredKeys,
+                                    )
+                                  : _buildTopicDeck(colors, activeItems),
                         ),
-                      if (_selectedTopic == null && activeItems.isNotEmpty)
-                        _buildViewModeStrip(colors, activeItems.length),
-                      Expanded(
-                        child: activeItems.isEmpty
-                            ? _buildEmptyState(context, colors)
-                            : (_selectedTopic != null || _showAllPhotos)
-                                ? _buildPhotoGrid(
-                                    context,
-                                    repository,
-                                    activeItems,
-                                    starredKeys,
-                                  )
-                                : _buildTopicDeck(colors, activeItems),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   floatingActionButton: FloatingActionButton.extended(
                     onPressed: () => _activeTab == MistakeVaultTab.mistakes
@@ -269,47 +283,57 @@ class _MistakeGalleryScreenState extends State<MistakeGalleryScreen> {
     required int mistakeCount,
     required int starredCount,
   }) {
+    final isWide = MediaQuery.of(context).size.width >= 720;
+    final bar = Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _VaultSegmentButton(
+              label: 'Hata Defteri',
+              count: mistakeCount,
+              icon: Icons.collections_bookmark_outlined,
+              selected: _activeTab == MistakeVaultTab.mistakes,
+              activeColor: colors.primary,
+              onTap: () => setState(() {
+                _activeTab = MistakeVaultTab.mistakes;
+                _selectedTopic = widget.topicFilter;
+              }),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: _VaultSegmentButton(
+              label: 'Yıldızlı Kasa',
+              count: starredCount,
+              icon: Icons.star_rounded,
+              selected: _activeTab == MistakeVaultTab.starred,
+              activeColor: colors.warning,
+              onTap: () => setState(() {
+                _activeTab = MistakeVaultTab.starred;
+                _selectedTopic = widget.topicFilter;
+              }),
+            ),
+          ),
+        ],
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-      child: Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: colors.border),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: _VaultSegmentButton(
-                label: 'Hata Defteri',
-                count: mistakeCount,
-                icon: Icons.collections_bookmark_outlined,
-                selected: _activeTab == MistakeVaultTab.mistakes,
-                activeColor: colors.primary,
-                onTap: () => setState(() {
-                  _activeTab = MistakeVaultTab.mistakes;
-                  _selectedTopic = widget.topicFilter;
-                }),
+      child: isWide
+          ? Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: bar,
               ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _VaultSegmentButton(
-                label: 'Yıldızlı Kasa',
-                count: starredCount,
-                icon: Icons.star_rounded,
-                selected: _activeTab == MistakeVaultTab.starred,
-                activeColor: colors.warning,
-                onTap: () => setState(() {
-                  _activeTab = MistakeVaultTab.starred;
-                  _selectedTopic = widget.topicFilter;
-                }),
-              ),
-            ),
-          ],
-        ),
-      ),
+            )
+          : bar,
     );
   }
 
@@ -375,16 +399,21 @@ class _MistakeGalleryScreenState extends State<MistakeGalleryScreen> {
 
     final topics = topicGroups.keys.toList()..sort();
 
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 14,
-        mainAxisSpacing: 14,
-        childAspectRatio: 1.05,
-      ),
-      itemCount: topics.length,
-      itemBuilder: (context, index) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final crossAxisCount = constraints.maxWidth >= 920
+            ? 4
+            : (constraints.maxWidth >= 620 ? 3 : 2);
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: crossAxisCount,
+            crossAxisSpacing: 14,
+            mainAxisSpacing: 14,
+            childAspectRatio: 1.05,
+          ),
+          itemCount: topics.length,
+          itemBuilder: (context, index) {
         final topic = topics[index];
         final group = topicGroups[topic]!;
         final first = group.first;
@@ -473,6 +502,8 @@ class _MistakeGalleryScreenState extends State<MistakeGalleryScreen> {
           ),
         );
       },
+        );
+      },
     );
   }
 
@@ -490,35 +521,42 @@ class _MistakeGalleryScreenState extends State<MistakeGalleryScreen> {
       return _buildEmptyState(context, AppColors.of(context));
     }
 
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-        childAspectRatio: 0.72,
-      ),
-      itemCount: filtered.length,
-      itemBuilder: (context, index) {
-        final item = filtered[index];
-        final isStarred = item.sourceStarred != null ||
-            (item.sourceMistake != null &&
-                starredKeys.contains(
-                  AppRepository.mistakePhotoKey(
-                    item.sourceMistake!.id,
-                    item.imagePath,
-                  ),
-                ));
-        return _VaultPhotoCard(
-          item: item,
-          isStarred: isStarred,
-          onOpenDetail: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => _QuestionPhotoDetailScreen(item: item),
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final crossAxisCount = constraints.maxWidth >= 920
+            ? 4
+            : (constraints.maxWidth >= 620 ? 3 : 2);
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: crossAxisCount,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            childAspectRatio: 0.72,
           ),
-          onOpenFullScreen: () => _openItemFullScreen(context, item),
-          onToggleStar: () => _handleToggleStar(context, repository, item),
+          itemCount: filtered.length,
+          itemBuilder: (context, index) {
+            final item = filtered[index];
+            final isStarred = item.sourceStarred != null ||
+                (item.sourceMistake != null &&
+                    starredKeys.contains(
+                      AppRepository.mistakePhotoKey(
+                        item.sourceMistake!.id,
+                        item.imagePath,
+                      ),
+                    ));
+            return _VaultPhotoCard(
+              item: item,
+              isStarred: isStarred,
+              onOpenDetail: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => _QuestionPhotoDetailScreen(item: item),
+                ),
+              ),
+              onOpenFullScreen: () => _openItemFullScreen(context, item),
+              onToggleStar: () => _handleToggleStar(context, repository, item),
+            );
+          },
         );
       },
     );
