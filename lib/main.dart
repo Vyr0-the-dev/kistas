@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -10,6 +12,7 @@ import 'core/services/notification_service.dart';
 import 'core/sync/lan_sync_service.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
+import 'features/dashboard/screens/main_screen.dart';
 import 'features/splash/screens/splash_screen.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -101,7 +104,11 @@ class KistasApp extends StatelessWidget {
                 Locale('tr', 'TR'),
               ],
               locale: const Locale('tr', 'TR'),
-              home: const SplashScreen(),
+              home: (!kIsWeb &&
+                      Platform.isWindows &&
+                      !Platform.environment.containsKey('FLUTTER_TEST'))
+                  ? const MainScreen()
+                  : const SplashScreen(),
             ),
           );
         },
