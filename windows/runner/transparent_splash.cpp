@@ -10,8 +10,10 @@
 namespace {
 
 constexpr const wchar_t kSplashClassName[] = L"KISTAS_TRANSPARENT_SPLASH_WND";
+constexpr const wchar_t kScrimClassName[] = L"KISTAS_SPLASH_SCRIM_WND";
 constexpr UINT_PTR kAnimTimerId = 4101;
 constexpr UINT kAnimIntervalMs = 16;  // ~60 FPS
+constexpr BYTE kScrimPeakAlpha = 168;  // ~66% smooth cinema vignette over folders
 
 constexpr double kMinDisplaySeconds = 1.52;
 constexpr double kMaxWaitSeconds = 3.50;
@@ -68,16 +70,55 @@ Gdiplus::Color MakeColor(double alpha_factor, uint8_t a, uint8_t r, uint8_t g,
   return Gdiplus::Color(static_cast<BYTE>(scaled_a), r, g, b);
 }
 
-double GetPrimaryMonitorScale(RECT& work_area) {
+LRESULT CALLBACK ScrimWndProc(HWND hwnd, UINT message, WPARAM wparam,
+                              LPARAM lparam) noexcept {
+  switch (message) {
+    case WM_NCHITTEST:
+      return HTTRANSPARENT;
+    case WM_PAINT: {
+      PAINTSTRUCT ps{};
+      HDC hdc = BeginPaint(hwnd, &ps);
+      RECT rc{};
+      GetClientRect(hwnd, &rc);
+      const int w = rc.right - rc.left;
+      const int h = rc.bottom - rc.top;
+      if (w > 0 && h > 0) {
+        Gdiplus::Graphics g(hdc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+        Gdiplus::SolidBrush base_brush(Gdiplus::Color(255, 11, 14, 15));
+        g.FillRectangle(&base_brush, 0, 0, w, h);
+
+        Gdiplus::GraphicsPath radial_path;
+        radial_path.AddEllipse(-w * 0.25f, -h * 0.25f, w * 1.5f, h * 1.5f);
+        Gdiplus::PathGradientBrush spotlight(&radial_path);
+        spotlight.SetCenterPoint(Gdiplus::PointF(w * 0.5f, h * 0.5f));
+        spotlight.SetCenterColor(Gdiplus::Color(255, 16, 26, 24));
+        Gdiplus::Color edge_color(255, 8, 10, 11);
+        INT count = 1;
+        spotlight.SetSurroundColors(&edge_color, &count);
+        g.FillRectangle(&spotlight, 0, 0, w, h);
+      }
+      EndPaint(hwnd, &ps);
+      return 0;
+    }
+    case WM_ERASEBKGND:
+      return 1;
+  }
+  return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+double GetPrimaryMonitorScale(RECT& work_area, RECT& full_monitor) {
   POINT zero{0, 0};
   HMONITOR monitor = MonitorFromPoint(zero, MONITOR_DEFAULTTOPRIMARY);
   MONITORINFO mi{};
   mi.cbSize = sizeof(mi);
   if (GetMonitorInfo(monitor, &mi)) {
     work_area = mi.rcWork;
+    full_monitor = mi.rcMonitor;
   } else {
     work_area = {0, 0, GetSystemMetrics(SM_CXSCREEN),
                  GetSystemMetrics(SM_CYSCREEN)};
+    full_monitor = work_area;
   }
 
   HDC screen_dc = GetDC(nullptr);
@@ -360,9 +401,19 @@ bool TransparentSplash::Start(std::function<void()> on_handoff) {
   Destroy();
 
   on_handoff_ = std::move(on_handoff);
-  is_dark_ = DetectSystemDarkMode();
+  // Smooth cinema spotlight scrim dims any bright folder/window behind the
+  // logo, so the luminous ivory + emerald-teal emblem pops cleanly everywhere.
+  is_dark_ = true;
 
   HINSTANCE instance = GetModuleHandle(nullptr);
+  WNDCLASSEXW scrim_wc{};
+  scrim_wc.cbSize = sizeof(scrim_wc);
+  scrim_wc.lpfnWndProc = ScrimWndProc;
+  scrim_wc.hInstance = instance;
+  scrim_wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  scrim_wc.lpszClassName = kScrimClassName;
+  RegisterClassExW(&scrim_wc);
+
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
   wc.lpfnWndProc = TransparentSplash::WndProc;
@@ -372,7 +423,7 @@ bool TransparentSplash::Start(std::function<void()> on_handoff) {
   RegisterClassExW(&wc);
 
   RECT work_area{};
-  scale_ = GetPrimaryMonitorScale(work_area);
+  scale_ = GetPrimaryMonitorScale(work_area, monitor_rect_);
   width_px_ = static_cast<int>(std::round(kLogicalWidth * scale_));
   height_px_ = static_cast<int>(std::round(kLogicalHeight * scale_));
   origin_x_ =
@@ -382,16 +433,33 @@ bool TransparentSplash::Start(std::function<void()> on_handoff) {
 
   DWORD ex_style =
       WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+
+  scrim_hwnd_ = CreateWindowExW(
+      ex_style | WS_EX_TRANSPARENT, kScrimClassName, L"", WS_POPUP,
+      monitor_rect_.left, monitor_rect_.top,
+      monitor_rect_.right - monitor_rect_.left,
+      monitor_rect_.bottom - monitor_rect_.top, nullptr, nullptr, instance,
+      nullptr);
+  if (scrim_hwnd_) {
+    SetLayeredWindowAttributes(scrim_hwnd_, 0, 0, LWA_ALPHA);
+    ShowWindow(scrim_hwnd_, SW_SHOWNOACTIVATE);
+  }
+
   hwnd_ = CreateWindowExW(ex_style, kSplashClassName, L"", WS_POPUP, origin_x_,
                           origin_y_, width_px_, height_px_, nullptr, nullptr,
                           instance, this);
   if (!hwnd_) {
+    Destroy();
     return false;
   }
 
   EnsureSurface();
   RenderFrame(0.0, 0.0);
   ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+  if (scrim_hwnd_) {
+    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
 
   timer_started_ = false;
   app_ready_ = false;
@@ -410,6 +478,11 @@ void TransparentSplash::Destroy() {
     KillTimer(hwnd_, kAnimTimerId);
     HWND handle = hwnd_;
     hwnd_ = nullptr;
+    DestroyWindow(handle);
+  }
+  if (scrim_hwnd_) {
+    HWND handle = scrim_hwnd_;
+    scrim_hwnd_ = nullptr;
     DestroyWindow(handle);
   }
   ReleaseSurface();
@@ -785,6 +858,14 @@ void TransparentSplash::DrawScene(void* argb_bits, int width_px, int height_px,
 void TransparentSplash::RenderFrame(double intro_sec, double exit_t) {
   if (!hwnd_ || !mem_dc_ || !dib_bits_) return;
 
+  if (scrim_hwnd_) {
+    const double scrim_in = EaseOutCubic(intro_sec / 0.24);
+    const double scrim_out = 1.0 - EaseOutCubic(exit_t);
+    const BYTE scrim_alpha = static_cast<BYTE>(
+        std::round(static_cast<double>(kScrimPeakAlpha) * scrim_in * scrim_out));
+    SetLayeredWindowAttributes(scrim_hwnd_, 0, scrim_alpha, LWA_ALPHA);
+  }
+
   DrawScene(dib_bits_, width_px_, height_px_, scale_, is_dark_, intro_sec,
             exit_t);
 
@@ -846,6 +927,33 @@ bool TransparentSplash::ExportPreviewFrames(const std::wstring& output_dir) {
     if (out_bmp.Save(path.c_str(), &png_clsid, nullptr) != Gdiplus::Ok) {
       return false;
     }
+  }
+
+  {
+    DrawScene(overlay_bits.data(), w, h, scale, true, 1.12, 0.0);
+    Gdiplus::Bitmap out_bmp(w, h, PixelFormat32bppARGB);
+    Gdiplus::Graphics g(&out_bmp);
+    Gdiplus::SolidBrush white_bg(Gdiplus::Color(255, 250, 250, 250));
+    g.FillRectangle(&white_bg, 0, 0, w, h);
+    Gdiplus::SolidBrush toolbar(Gdiplus::Color(255, 236, 239, 244));
+    g.FillRectangle(&toolbar, 0, 0, w, 96);
+    Gdiplus::SolidBrush folder_yellow(Gdiplus::Color(255, 240, 196, 65));
+    Gdiplus::SolidBrush text_gray(Gdiplus::Color(255, 90, 96, 108));
+    for (int row = 0; row < 7; ++row) {
+      int ry = 128 + row * 72;
+      g.FillRectangle(&folder_yellow, 90, ry, 42, 32);
+      g.FillRectangle(&text_gray, 152, ry + 10, 320 + (row % 3) * 90, 12);
+      g.FillRectangle(&folder_yellow, 680, ry, 42, 32);
+      g.FillRectangle(&text_gray, 742, ry + 10, 280 + (row % 2) * 110, 12);
+    }
+    Gdiplus::SolidBrush scrim_fill(Gdiplus::Color(kScrimPeakAlpha, 12, 18, 17));
+    g.FillRectangle(&scrim_fill, 0, 0, w, h);
+
+    Gdiplus::Bitmap overlay_bmp(w, h, w * 4, PixelFormat32bppPARGB,
+                                overlay_bits.data());
+    g.DrawImage(&overlay_bmp, 0, 0);
+    std::wstring path = output_dir + L"\\splash_v3_over_white_explorer.png";
+    out_bmp.Save(path.c_str(), &png_clsid, nullptr);
   }
   return true;
 }

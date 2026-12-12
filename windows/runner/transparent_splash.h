@@ -44,6 +44,7 @@ class TransparentSplash {
                         double exit_t);
   static bool DetectSystemDarkMode();
 
+  HWND scrim_hwnd_ = nullptr;
   HWND hwnd_ = nullptr;
   HDC mem_dc_ = nullptr;
   HBITMAP dib_bitmap_ = nullptr;
@@ -54,6 +55,7 @@ class TransparentSplash {
   int height_px_ = 0;
   int origin_x_ = 0;
   int origin_y_ = 0;
+  RECT monitor_rect_{};
   double scale_ = 1.0;
   bool is_dark_ = false;
 

@@ -854,8 +854,15 @@ class _WeeklyScheduleScreenState extends State<WeeklyScheduleScreen> {
                                   source: block,
                                   currentWeekMonday: _selectedWeekMonday,
                                 ),
-                                onOpenVideo: () =>
-                                    openScheduleVideoUrl(context, block.videoUrl),
+                                onOpenVideo: () => openScheduleVideoUrl(
+                                  context,
+                                  block.videoUrl,
+                                  title: block.topic.isNotEmpty
+                                      ? block.topic
+                                      : block.subject,
+                                  subtitle: block.subject,
+                                  note: block.note,
+                                ),
                                 onOpenImages: () => openScheduleImageGallery(
                                   context,
                                   block.imagePaths,

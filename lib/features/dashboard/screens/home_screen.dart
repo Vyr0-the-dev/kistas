@@ -579,6 +579,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                         source: block,
                                         currentWeekMonday: currentMonday,
                                       ),
+                                      onOpenVideo: (block) =>
+                                          openScheduleVideoUrl(
+                                        context,
+                                        block.videoUrl,
+                                        title: block.topic.isNotEmpty
+                                            ? block.topic
+                                            : block.subject,
+                                        subtitle: block.subject,
+                                        note: block.note,
+                                      ),
                                       onOpenPdfAction: () =>
                                           _openBookletOrGallery(
                                         context,
@@ -1607,6 +1617,7 @@ class _DesktopFlowPanel extends StatelessWidget {
     required this.onAddBlock,
     required this.onEditBlock,
     required this.onCopyBlock,
+    required this.onOpenVideo,
     required this.onOpenPdfAction,
   });
 
@@ -1621,6 +1632,7 @@ class _DesktopFlowPanel extends StatelessWidget {
   final VoidCallback onAddBlock;
   final ValueChanged<StudyScheduleBlock> onEditBlock;
   final ValueChanged<StudyScheduleBlock> onCopyBlock;
+  final ValueChanged<StudyScheduleBlock> onOpenVideo;
   final VoidCallback onOpenPdfAction;
 
   @override
@@ -1754,6 +1766,9 @@ class _DesktopFlowPanel extends StatelessWidget {
                     onToggle: () => onToggleBlock(dayBlocks[i].id),
                     onTap: () => onEditBlock(dayBlocks[i]),
                     onCopy: () => onCopyBlock(dayBlocks[i]),
+                    onOpenVideo: dayBlocks[i].videoUrl.trim().isNotEmpty
+                        ? () => onOpenVideo(dayBlocks[i])
+                        : null,
                   ),
                 ],
               ],
@@ -1810,6 +1825,7 @@ class _EditorialScheduleRow extends StatelessWidget {
     required this.onToggle,
     required this.onTap,
     required this.onCopy,
+    this.onOpenVideo,
   });
 
   final StudyScheduleBlock block;
@@ -1818,6 +1834,7 @@ class _EditorialScheduleRow extends StatelessWidget {
   final VoidCallback onToggle;
   final VoidCallback onTap;
   final VoidCallback onCopy;
+  final VoidCallback? onOpenVideo;
 
   @override
   Widget build(BuildContext context) {
@@ -1908,6 +1925,19 @@ class _EditorialScheduleRow extends StatelessWidget {
                 ],
               ),
             ),
+            if (onOpenVideo != null)
+              IconButton(
+                tooltip: 'Dersi Reklamsız İzle',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                padding: EdgeInsets.zero,
+                onPressed: onOpenVideo,
+                icon: Icon(
+                  Icons.play_circle_outline_rounded,
+                  size: 18,
+                  color: colors.primary,
+                ),
+              ),
             if (isNextUp)
               Container(
                 margin: const EdgeInsets.only(left: 6),
@@ -3089,6 +3119,19 @@ class _MobileScheduleItemRow extends StatelessWidget {
                   Icons.photo_outlined,
                   size: 17,
                   color: subjectStyle.accent,
+                ),
+              ),
+            if (onOpenVideo != null)
+              IconButton(
+                tooltip: 'Dersi Reklamsız İzle',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                padding: EdgeInsets.zero,
+                onPressed: onOpenVideo,
+                icon: Icon(
+                  Icons.play_circle_outline_rounded,
+                  size: 18,
+                  color: colors.primary,
                 ),
               ),
             if (isNextUp)

@@ -21,11 +21,13 @@ import 'package:kistas/core/models/study_schedule_block.dart';
 import 'package:kistas/core/models/topic_summary.dart';
 import 'package:kistas/core/repositories/app_repository.dart';
 import 'package:kistas/core/services/media_store_service.dart';
+import 'package:kistas/core/services/video_url_parser.dart';
 import 'package:kistas/core/sync/lan_sync_service.dart';
 import 'package:kistas/core/sync/sync_metadata_store.dart';
 import 'package:kistas/core/theme/app_theme.dart';
 import 'package:kistas/features/sync/screens/pc_sync_screen.dart';
 import 'package:kistas/features/sync/widgets/qr_code_view.dart';
+import 'package:kistas/features/video/screens/in_app_video_player_screen.dart';
 
 final Uint8List _kPngA = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -752,6 +754,102 @@ void main() {
 
       hostSync.cancelPairingSession();
       await tester.pump();
+    });
+  });
+
+  group('Ad-Free In-App Video Player', () {
+    test('parses YouTube watch/shorts/youtu.be/playlist/timestamp, Vimeo, and blocks ad URLs', () {
+      final yt = VideoUrlParser.parse(
+        'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m35s&list=PL123',
+      );
+      expect(yt, isNotNull);
+      expect(yt!.isYouTube, isTrue);
+      expect(yt.videoId, 'dQw4w9WgXcQ');
+      expect(yt.startSeconds, 95);
+      expect(yt.playlistId, 'PL123');
+      expect(yt.embedUrl, contains('youtube-nocookie.com/embed/dQw4w9WgXcQ'));
+      expect(yt.embedUrl, contains('start=95'));
+      expect(yt.embedUrl, contains('list=PL123'));
+      expect(yt.headers['Referer'], 'https://www.youtube-nocookie.com/');
+
+      final shortYt = VideoUrlParser.parse('https://youtu.be/jfKfPfyJRdk?t=42');
+      expect(shortYt, isNotNull);
+      expect(shortYt!.videoId, 'jfKfPfyJRdk');
+      expect(shortYt.startSeconds, 42);
+
+      final ytShorts =
+          VideoUrlParser.parse('https://www.youtube.com/shorts/jfKfPfyJRdk');
+      expect(ytShorts, isNotNull);
+      expect(ytShorts!.videoId, 'jfKfPfyJRdk');
+
+      final vimeo = VideoUrlParser.parse('https://vimeo.com/123456789');
+      expect(vimeo, isNotNull);
+      expect(vimeo!.isVimeo, isTrue);
+      expect(vimeo.embedUrl, contains('player.vimeo.com/video/123456789'));
+
+      // Unsafe schemes rejected
+      expect(VideoUrlParser.parse('javascript:alert(1)'), isNull);
+      expect(VideoUrlParser.parse(''), isNull);
+
+      // Ad URL blocking
+      expect(
+        VideoUrlParser.isBlockedAdUrl(
+          Uri.parse('https://googleads.g.doubleclick.net/pagead/id'),
+        ),
+        isTrue,
+      );
+      expect(
+        VideoUrlParser.isBlockedAdUrl(
+          Uri.parse('https://www.youtube.com/youtubei/v1/player/ad_break'),
+        ),
+        isTrue,
+      );
+      expect(
+        VideoUrlParser.isBlockedAdUrl(
+          Uri.parse('https://www.youtube-nocookie.com/embed/jfKfPfyJRdk'),
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets('InAppVideoPlayerScreen renders cleanly on Desktop and Mobile', (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1280, 800);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme('paper'),
+          home: const InAppVideoPlayerScreen(
+            rawUrl: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
+            title: 'Türev Konu Anlatımı',
+            subtitle: 'Matematik',
+            note: '12:30 ekstremum noktaları tekrar et.',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Türev Konu Anlatımı'), findsWidgets);
+      expect(find.text('Reklamsız Odak'), findsOneWidget);
+      expect(find.text('Ders Notu'), findsOneWidget);
+
+      tester.view.physicalSize = const Size(412, 915);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme('night'),
+          home: const InAppVideoPlayerScreen(
+            rawUrl: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
+            title: 'Türev Konu Anlatımı',
+            subtitle: 'Matematik',
+            note: '12:30 ekstremum noktaları tekrar et.',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Reklamsız Odak'), findsOneWidget);
+      expect(find.text('Oynatma Hızı'), findsOneWidget);
+      expect(find.text('Ders Notu'), findsOneWidget);
     });
   });
 }

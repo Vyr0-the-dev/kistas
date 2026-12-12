@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/models/study_schedule_block.dart';
 import '../../../core/models/topic_summary.dart';
@@ -9,9 +8,11 @@ import '../../../core/repositories/app_repository.dart';
 import '../../../core/services/media_store_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/platform_media_picker.dart';
+import '../../../core/services/video_url_parser.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/delete_helpers.dart';
 import '../../../core/widgets/in_app_notice.dart';
+import '../../video/screens/in_app_video_player_screen.dart';
 
 const List<String> scheduleShortWeekdays = [
   'Pzt',
@@ -42,32 +43,28 @@ Future<void> syncWeeklyScheduleNotification(AppRepository repository) async {
   );
 }
 
-Future<void> openScheduleVideoUrl(BuildContext context, String rawUrl) async {
-  final trimmed = rawUrl.trim();
-  if (trimmed.isEmpty) return;
-  final normalized =
-      trimmed.startsWith('http://') || trimmed.startsWith('https://')
-          ? trimmed
-          : 'https://$trimmed';
-  final uri = Uri.tryParse(normalized);
-  if (uri == null) {
+Future<void> openScheduleVideoUrl(
+  BuildContext context,
+  String rawUrl, {
+  String? title,
+  String? subtitle,
+  String? note,
+}) async {
+  final parsed = VideoUrlParser.parse(rawUrl);
+  if (parsed == null) {
     InAppNotice.show(context, 'Geçersiz video bağlantısı.');
     return;
   }
-  try {
-    final launched = await launchUrl(
-      uri,
-      mode: LaunchMode.externalApplication,
-    );
-    if (!launched && context.mounted) {
-      InAppNotice.show(context, 'Video bağlantısı açılamadı.');
-    }
-  } catch (e) {
-    debugPrint('ScheduleSheets: Video launch failed: $e');
-    if (context.mounted) {
-      InAppNotice.show(context, 'Video bağlantısı açılamadı.');
-    }
-  }
+  await Navigator.of(context, rootNavigator: true).push(
+    MaterialPageRoute<void>(
+      builder: (_) => InAppVideoPlayerScreen(
+        rawUrl: parsed.originalUrl,
+        title: title,
+        subtitle: subtitle,
+        note: note,
+      ),
+    ),
+  );
 }
 
 void openScheduleImageGallery(
@@ -735,10 +732,17 @@ class _ScheduleBlockEditorSheetState extends State<_ScheduleBlockEditorSheet> {
                 prefixIcon: const Icon(Icons.play_circle_outline),
                 suffixIcon: _videoCtrl.text.trim().isNotEmpty
                     ? IconButton(
-                        tooltip: 'Videoyu Aç',
-                        icon: const Icon(Icons.open_in_new, size: 18),
-                        onPressed: () =>
-                            openScheduleVideoUrl(context, _videoCtrl.text),
+                        tooltip: 'Uygulama İçinde Reklamsız İzle',
+                        icon: const Icon(Icons.play_circle_filled_rounded, size: 20),
+                        onPressed: () => openScheduleVideoUrl(
+                          context,
+                          _videoCtrl.text,
+                          title: _topicCtrl.text.trim().isNotEmpty
+                              ? _topicCtrl.text.trim()
+                              : _subjectCtrl.text.trim(),
+                          subtitle: _subjectCtrl.text.trim(),
+                          note: _noteCtrl.text.trim(),
+                        ),
                       )
                     : null,
               ),

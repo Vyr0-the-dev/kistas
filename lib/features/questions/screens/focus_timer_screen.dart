@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ambient_background.dart';
 import '../../../core/widgets/glass_panel.dart';
+import '../../video/screens/in_app_video_player_screen.dart';
 
 class FocusTimerScreen extends StatelessWidget {
   const FocusTimerScreen({
@@ -167,7 +167,15 @@ class _AtmosphereTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      onTap: () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+      onTap: () => Navigator.of(context, rootNavigator: true).push(
+        MaterialPageRoute<void>(
+          builder: (_) => InAppVideoPlayerScreen(
+            rawUrl: url,
+            title: label,
+            subtitle: subtitle,
+          ),
+        ),
+      ),
       leading: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
@@ -184,7 +192,7 @@ class _AtmosphereTile extends StatelessWidget {
         subtitle,
         style: TextStyle(color: AppColors.of(context).textMuted, fontSize: 11),
       ),
-      trailing: Icon(Icons.open_in_new, color: AppColors.of(context).textMuted, size: 16),
+      trailing: Icon(Icons.play_circle_outline_rounded, color: AppColors.of(context).primary, size: 20),
     );
   }
 }
