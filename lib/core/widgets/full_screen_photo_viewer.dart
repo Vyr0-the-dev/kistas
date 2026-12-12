@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../services/media_store_service.dart';
+
 class PhotoViewerItem {
   const PhotoViewerItem.file(
     String path, {
@@ -378,7 +380,7 @@ class _FullScreenPhotoViewerState extends State<FullScreenPhotoViewer> {
       );
     }
     return Image.file(
-      File(item.filePath ?? ''),
+      File(MediaStoreService.resolvePathSync(item.filePath ?? '')),
       fit: BoxFit.contain,
       errorBuilder: (_, _, _) => _brokenPlaceholder(),
     );

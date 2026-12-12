@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../../core/models/starred_question.dart';
 import '../../../core/repositories/app_repository.dart';
+import '../../../core/services/media_store_service.dart';
+import '../../../core/services/platform_media_picker.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/full_screen_photo_viewer.dart';
 import '../../../core/widgets/in_app_notice.dart';
@@ -96,59 +96,20 @@ class _AddStarredQuestionSheetState extends State<_AddStarredQuestionSheet> {
     super.dispose();
   }
 
-  Future<void> _pickPhoto(ImageSource source) async {
+  Future<void> _showPickSourceSheet() async {
     try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(source: source);
-      if (picked == null) return;
-      final dir = await getApplicationDocumentsDirectory();
-      final name =
-          'vault_${DateTime.now().millisecondsSinceEpoch}_${_imagePaths.length}.jpg';
-      final saved = await File(picked.path).copy('${dir.path}/$name');
-      if (!mounted) return;
-      setState(() => _imagePaths.add(saved.path));
+      final repo = AppRepositoryScope.of(context);
+      final picked = await PlatformMediaPicker.pickImages(
+        context,
+        allowMultiple: true,
+        mediaStore: repo.mediaStore,
+      );
+      if (picked.isEmpty || !mounted) return;
+      setState(() => _imagePaths.addAll(picked));
     } catch (e) {
       if (mounted) {
         InAppNotice.show(context, 'Fotoğraf eklenemedi: $e');
       }
-    }
-  }
-
-  Future<void> _showPickSourceSheet() async {
-    final colors = AppColors.of(context);
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: colors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.camera_alt_outlined, color: colors.textPrimary),
-              title: Text(
-                'Kameradan Çek',
-                style: TextStyle(color: colors.textPrimary),
-              ),
-              onTap: () => Navigator.pop(ctx, ImageSource.camera),
-            ),
-            ListTile(
-              leading:
-                  Icon(Icons.photo_library_outlined, color: colors.textPrimary),
-              title: Text(
-                'Galeriden Seç',
-                style: TextStyle(color: colors.textPrimary),
-              ),
-              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (source != null) {
-      await _pickPhoto(source);
     }
   }
 
@@ -319,7 +280,7 @@ class _AddStarredQuestionSheetState extends State<_AddStarredQuestionSheet> {
                                 width: 96,
                                 height: 108,
                                 child: Image.file(
-                                  File(path),
+                                  File(MediaStoreService.resolvePathSync(path)),
                                   fit: BoxFit.cover,
                                   cacheWidth: 260,
                                   errorBuilder: (_, _, _) => Container(

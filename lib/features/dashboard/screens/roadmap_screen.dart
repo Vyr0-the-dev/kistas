@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../../core/repositories/app_repository.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ambient_background.dart';
-import '../../../core/widgets/glass_panel.dart';
 import '../../questions/screens/topic_detail_screen.dart';
 
 class RoadmapScreen extends StatelessWidget {

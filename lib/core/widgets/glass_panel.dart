@@ -2,15 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 
-/// Clean matte study card container.
-/// Keeps the `GlassPanel` name for backward compatibility across screens while
-/// rendering crisp, glare-free paper/slate surfaces without heavy BackdropFilter.
+/// Clean editorial Atölye Kâğıdı card surface.
+/// Single elevation level: crisp 1px hairline border, zero drop shadows.
 class GlassPanel extends StatelessWidget {
   const GlassPanel({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(16),
-    this.radius = const BorderRadius.all(Radius.circular(20)),
+    this.radius = const BorderRadius.all(Radius.circular(18)),
     this.color,
     this.borderColor,
   });
@@ -29,16 +28,7 @@ class GlassPanel extends StatelessWidget {
       decoration: BoxDecoration(
         color: color ?? colors.surface,
         borderRadius: radius,
-        border: Border.all(color: borderColor ?? colors.border),
-        boxShadow: colors.isDark
-            ? const []
-            : [
-                BoxShadow(
-                  color: colors.cardShadow,
-                  blurRadius: 16,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+        border: Border.all(color: borderColor ?? colors.border, width: 1),
       ),
       child: Material(
         type: MaterialType.transparency,

@@ -1,13 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'features/splash/screens/splash_screen.dart';
+import 'core/data/database_service.dart';
 import 'core/repositories/app_repository.dart';
 import 'core/services/notification_service.dart';
+import 'core/sync/lan_sync_service.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
-import 'core/data/database_service.dart';
+import 'features/splash/screens/splash_screen.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -16,9 +19,11 @@ Future<void> main() async {
   final db = DatabaseService();
   await db.init();
   final repository = await AppRepository.init(db);
+  final lanSync = LanSyncService(repository: repository);
+
   await NotificationService.init();
   await NotificationService.scheduleMistakeReminder();
-  
+
   if (repository.reminderEnabled.value) {
     await NotificationService.scheduleDailyReminder(
       repository.reminderTime.value,
@@ -31,7 +36,19 @@ Future<void> main() async {
       body: _buildWeeklyPlanBody(repository),
     );
   }
-  runApp(KistasApp(repository: repository));
+
+  if (repository.syncMeta.serverEnabled) {
+    try {
+      await lanSync.startServer();
+    } catch (e) {
+      debugPrint('main: LAN sync server start deferred: $e');
+    }
+  } else {
+    unawaited(lanSync.refreshLocalIps());
+  }
+  unawaited(lanSync.tryAutoSyncOnLaunch());
+
+  runApp(KistasApp(repository: repository, lanSync: lanSync));
 }
 
 String _buildWeeklyPlanBody(AppRepository repository) {
@@ -39,14 +56,20 @@ String _buildWeeklyPlanBody(AppRepository repository) {
 }
 
 class KistasApp extends StatelessWidget {
-  const KistasApp({super.key, required this.repository});
+  const KistasApp({
+    super.key,
+    required this.repository,
+    this.lanSync,
+  });
 
   final AppRepository repository;
+  final LanSyncService? lanSync;
 
   @override
   Widget build(BuildContext context) {
     return AppRepositoryScope(
       repository: repository,
+      lanSync: lanSync,
       child: ValueListenableBuilder<String>(
         valueListenable: repository.themeKey,
         builder: (context, themeKey, _) {

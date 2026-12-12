@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import 'media_store_service.dart';
+
 enum BookletLayout {
   grid2x2,
   grid2x3,
@@ -424,7 +426,7 @@ class QuestionBookletPdfService {
 
   static Future<pw.MemoryImage?> _loadEmbeddableImage(String path) async {
     try {
-      final file = File(path);
+      final file = File(MediaStoreService.resolvePathSync(path));
       if (!await file.exists()) return null;
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) return null;

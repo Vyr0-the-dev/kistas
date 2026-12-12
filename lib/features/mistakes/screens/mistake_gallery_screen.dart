@@ -1,12 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'package:kistas/core/models/question_entry.dart';
 import 'package:kistas/core/models/starred_question.dart';
 import 'package:kistas/core/repositories/app_repository.dart';
+import 'package:kistas/core/services/media_store_service.dart';
+import 'package:kistas/core/services/platform_media_picker.dart';
 import 'package:kistas/core/theme/app_colors.dart';
 import 'package:kistas/core/theme/subject_colors.dart';
 import 'package:kistas/core/widgets/delete_helpers.dart';
@@ -404,7 +404,7 @@ class _MistakeGalleryScreenState extends State<MistakeGalleryScreen> {
                     child: Opacity(
                       opacity: colors.isDark ? 0.22 : 0.16,
                       child: Image.file(
-                        File(first.imagePath),
+                        File(MediaStoreService.resolvePathSync(first.imagePath)),
                         fit: BoxFit.cover,
                         cacheWidth: 320,
                         errorBuilder: (_, _, _) => Center(
@@ -620,59 +620,13 @@ class _MistakeGalleryScreenState extends State<MistakeGalleryScreen> {
   }
 
   Future<void> _addNewMistake(BuildContext context) async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: AppColors.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(
-                Icons.camera_alt_outlined,
-                color: AppColors.of(context).textPrimary,
-              ),
-              title: Text(
-                'Kameradan Çek',
-                style: TextStyle(color: AppColors.of(context).textPrimary),
-              ),
-              onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
-            ),
-            ListTile(
-              leading: Icon(
-                Icons.photo_library_outlined,
-                color: AppColors.of(context).textPrimary,
-              ),
-              title: Text(
-                'Galeriden Seç',
-                style: TextStyle(color: AppColors.of(context).textPrimary),
-              ),
-              onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
+    final repo = AppRepositoryScope.of(context);
+    final persistedPath = await PlatformMediaPicker.pickSingleImage(
+      context,
+      mediaStore: repo.mediaStore,
     );
-    if (source == null || !context.mounted) return;
-    final picker = ImagePicker();
-    final xFile = await picker.pickImage(source: source);
-    if (xFile == null || !context.mounted) return;
+    if (persistedPath == null || !context.mounted) return;
 
-    var persistedPath = xFile.path;
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final saved = await File(xFile.path).copy(
-        '${dir.path}/mistake_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      );
-      persistedPath = saved.path;
-    } catch (e) {
-      debugPrint('MistakeGalleryScreen: Could not copy image: $e');
-    }
-
-    if (!context.mounted) return;
     Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         builder: (_) => EntryWizardScreen(
@@ -877,7 +831,7 @@ class _VaultPhotoCard extends StatelessWidget {
                         top: Radius.circular(18),
                       ),
                       child: Image.file(
-                        File(item.imagePath),
+                        File(MediaStoreService.resolvePathSync(item.imagePath)),
                         fit: BoxFit.cover,
                         cacheWidth: 420,
                         errorBuilder: (_, _, _) => Center(
@@ -1117,7 +1071,7 @@ class _QuestionPhotoDetailScreenState
                             Hero(
                               tag: _item.uid,
                               child: Image.file(
-                                File(_item.imagePath),
+                                File(MediaStoreService.resolvePathSync(_item.imagePath)),
                                 fit: BoxFit.contain,
                                 width: double.infinity,
                                 height: double.infinity,

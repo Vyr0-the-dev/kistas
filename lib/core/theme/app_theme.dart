@@ -1,10 +1,87 @@
-import 'dart:ui';
+import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import 'app_colors.dart';
+
+class AppTypography {
+  AppTypography._();
+
+  static const String editorialFamily = 'Newsreader';
+  static const String monoFamily = 'JetBrainsMono';
+  static const List<String> uiFallback = ['Segoe UI', 'Roboto'];
+  static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
+
+  static TextStyle editorial({
+    required Color color,
+    double fontSize = 26,
+    FontWeight fontWeight = FontWeight.w500,
+    double letterSpacing = -0.4,
+    double height = 1.15,
+  }) {
+    return TextStyle(
+      fontFamily: editorialFamily,
+      fontFamilyFallback: uiFallback,
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+      height: height,
+    );
+  }
+
+  static TextStyle mono({
+    required Color color,
+    double fontSize = 14,
+    FontWeight fontWeight = FontWeight.w600,
+    double letterSpacing = 0,
+    double? height,
+  }) {
+    return TextStyle(
+      fontFamily: monoFamily,
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+      height: height,
+      fontFeatures: tabular,
+    );
+  }
+
+  static TextStyle ui({
+    required Color color,
+    double fontSize = 14,
+    FontWeight fontWeight = FontWeight.w500,
+    double? letterSpacing,
+    double? height,
+    List<FontFeature>? fontFeatures,
+  }) {
+    final useSystemDesktop = !kIsWeb && Platform.isWindows;
+    if (useSystemDesktop) {
+      return TextStyle(
+        fontFamily: 'Segoe UI',
+        fontFamilyFallback: const ['Roboto'],
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        color: color,
+        letterSpacing: letterSpacing,
+        height: height,
+        fontFeatures: fontFeatures,
+      );
+    }
+    return GoogleFonts.plusJakartaSans(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+      height: height,
+      fontFeatures: fontFeatures,
+    ).copyWith(fontFamilyFallback: uiFallback);
+  }
+}
 
 ThemeData buildAppTheme(String themeKey) {
   final palette = AppColors.resolvePalette(themeKey);
@@ -28,8 +105,14 @@ ThemeData buildAppTheme(String themeKey) {
     outline: palette.border,
   );
 
-  const tabular = [FontFeature.tabularFigures()];
-  final baseText = GoogleFonts.plusJakartaSansTextTheme(base.textTheme).apply(
+  final useSystemDesktop = !kIsWeb && Platform.isWindows;
+  final baseText = (useSystemDesktop
+          ? base.textTheme.apply(
+              fontFamily: 'Segoe UI',
+              fontFamilyFallback: const ['Roboto'],
+            )
+          : GoogleFonts.plusJakartaSansTextTheme(base.textTheme))
+      .apply(
     bodyColor: palette.textPrimary,
     displayColor: palette.textPrimary,
   );
@@ -42,71 +125,69 @@ ThemeData buildAppTheme(String themeKey) {
     scaffoldBackgroundColor: palette.background,
     colorScheme: colorScheme,
     textTheme: baseText.copyWith(
-      displayLarge: GoogleFonts.plusJakartaSans(
+      displayLarge: AppTypography.editorial(
         fontSize: 30,
-        fontWeight: FontWeight.w800,
+        fontWeight: FontWeight.w500,
         color: palette.textPrimary,
         letterSpacing: -0.6,
-        fontFeatures: tabular,
       ),
-      headlineSmall: GoogleFonts.plusJakartaSans(
+      headlineSmall: AppTypography.editorial(
         fontSize: 22,
-        fontWeight: FontWeight.w800,
+        fontWeight: FontWeight.w500,
         color: palette.textPrimary,
         letterSpacing: -0.3,
-        fontFeatures: tabular,
       ),
-      titleLarge: GoogleFonts.plusJakartaSans(
+      titleLarge: AppTypography.editorial(
         fontSize: 20,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w500,
         color: palette.textPrimary,
-        letterSpacing: -0.2,
+        letterSpacing: -0.25,
       ),
-      titleMedium: GoogleFonts.plusJakartaSans(
+      titleMedium: AppTypography.ui(
         fontSize: 16,
         fontWeight: FontWeight.w700,
         color: palette.textPrimary,
       ),
-      titleSmall: GoogleFonts.plusJakartaSans(
+      titleSmall: AppTypography.ui(
         fontSize: 14,
         fontWeight: FontWeight.w700,
         color: palette.textPrimary,
       ),
-      bodyLarge: GoogleFonts.plusJakartaSans(
+      bodyLarge: AppTypography.ui(
         fontSize: 15,
         fontWeight: FontWeight.w500,
         color: palette.textPrimary,
         height: 1.45,
       ),
-      bodyMedium: GoogleFonts.plusJakartaSans(
+      bodyMedium: AppTypography.ui(
         fontSize: 14,
         fontWeight: FontWeight.w500,
         color: palette.textPrimary,
         height: 1.45,
       ),
-      bodySmall: GoogleFonts.plusJakartaSans(
+      bodySmall: AppTypography.ui(
         fontSize: 12.5,
         fontWeight: FontWeight.w500,
         color: palette.textSecondary,
         height: 1.4,
       ),
-      labelLarge: GoogleFonts.plusJakartaSans(
+      labelLarge: AppTypography.ui(
         fontSize: 13,
         fontWeight: FontWeight.w600,
         color: palette.textPrimary,
-        fontFeatures: tabular,
+        fontFeatures: AppTypography.tabular,
       ),
-      labelMedium: GoogleFonts.plusJakartaSans(
+      labelMedium: AppTypography.ui(
         fontSize: 12,
         fontWeight: FontWeight.w600,
         color: palette.textSecondary,
-        fontFeatures: tabular,
+        fontFeatures: AppTypography.tabular,
       ),
-      labelSmall: GoogleFonts.plusJakartaSans(
+      labelSmall: AppTypography.ui(
         fontSize: 11,
         fontWeight: FontWeight.w600,
         color: palette.textSecondary,
-        fontFeatures: tabular,
+        fontFeatures: AppTypography.tabular,
       ),
     ),
     appBarTheme: AppBarTheme(
@@ -115,9 +196,9 @@ ThemeData buildAppTheme(String themeKey) {
       elevation: 0,
       scrolledUnderElevation: 0,
       surfaceTintColor: Colors.transparent,
-      titleTextStyle: GoogleFonts.plusJakartaSans(
-        fontSize: 18,
-        fontWeight: FontWeight.w700,
+      titleTextStyle: AppTypography.editorial(
+        fontSize: 20,
+        fontWeight: FontWeight.w500,
         color: palette.textPrimary,
       ),
       iconTheme: IconThemeData(color: palette.textPrimary),
@@ -125,25 +206,25 @@ ThemeData buildAppTheme(String themeKey) {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: palette.subtleFill,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(color: palette.border),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(color: palette.border),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(color: palette.primary, width: 1.5),
       ),
-      labelStyle: GoogleFonts.plusJakartaSans(
+      labelStyle: AppTypography.ui(
         fontSize: 13.5,
         fontWeight: FontWeight.w500,
         color: palette.textSecondary,
       ),
-      hintStyle: GoogleFonts.plusJakartaSans(
+      hintStyle: AppTypography.ui(
         fontSize: 13.5,
         fontWeight: FontWeight.w400,
         color: palette.textMuted,
@@ -151,15 +232,15 @@ ThemeData buildAppTheme(String themeKey) {
     ),
     chipTheme: ChipThemeData(
       backgroundColor: palette.subtleFill,
-      selectedColor: palette.primary.withValues(alpha: isDark ? 0.24 : 0.14),
+      selectedColor: palette.primarySoft,
       side: BorderSide(color: palette.border),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      labelStyle: GoogleFonts.plusJakartaSans(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      labelStyle: AppTypography.ui(
         fontSize: 12.5,
         fontWeight: FontWeight.w600,
         color: palette.textPrimary,
       ),
-      secondaryLabelStyle: GoogleFonts.plusJakartaSans(
+      secondaryLabelStyle: AppTypography.ui(
         fontSize: 12.5,
         fontWeight: FontWeight.w700,
         color: palette.primary,
@@ -170,13 +251,16 @@ ThemeData buildAppTheme(String themeKey) {
     dialogTheme: DialogThemeData(
       backgroundColor: palette.surface,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      titleTextStyle: GoogleFonts.plusJakartaSans(
-        fontSize: 18,
-        fontWeight: FontWeight.w700,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: palette.border),
+      ),
+      titleTextStyle: AppTypography.editorial(
+        fontSize: 20,
+        fontWeight: FontWeight.w500,
         color: palette.textPrimary,
       ),
-      contentTextStyle: GoogleFonts.plusJakartaSans(
+      contentTextStyle: AppTypography.ui(
         fontSize: 14,
         color: palette.textSecondary,
         height: 1.45,
@@ -185,19 +269,20 @@ ThemeData buildAppTheme(String themeKey) {
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: palette.surface,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        side: BorderSide(color: palette.border),
       ),
     ),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: isDark ? palette.surfaceLight : const Color(0xFF1F2430),
-      contentTextStyle: GoogleFonts.plusJakartaSans(
-        color: Colors.white,
+      backgroundColor: isDark ? palette.surfaceLight : palette.textPrimary,
+      contentTextStyle: AppTypography.ui(
+        color: isDark ? palette.textPrimary : palette.background,
         fontWeight: FontWeight.w500,
         fontSize: 13.5,
       ),
-      actionTextColor: isDark ? palette.primaryLight : const Color(0xFF91A7FF),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      actionTextColor: palette.primaryLight,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       behavior: SnackBarBehavior.floating,
     ),
     cardTheme: CardThemeData(
@@ -205,7 +290,7 @@ ThemeData buildAppTheme(String themeKey) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: palette.border),
       ),
     ),
@@ -227,6 +312,7 @@ ThemeData buildAppTheme(String themeKey) {
       builders: {
         TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
         TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
       },
     ),
     iconTheme: IconThemeData(
@@ -238,11 +324,12 @@ ThemeData buildAppTheme(String themeKey) {
         foregroundColor: palette.onPrimary,
         elevation: 0,
         shadowColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
-        textStyle: GoogleFonts.plusJakartaSans(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 18),
+        textStyle: AppTypography.ui(
+          color: palette.onPrimary,
           fontWeight: FontWeight.w700,
-          fontSize: 14.5,
+          fontSize: 14,
         ),
       ),
     ),
@@ -250,18 +337,20 @@ ThemeData buildAppTheme(String themeKey) {
       style: OutlinedButton.styleFrom(
         foregroundColor: palette.textPrimary,
         side: BorderSide(color: palette.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 18),
-        textStyle: GoogleFonts.plusJakartaSans(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+        textStyle: AppTypography.ui(
+          color: palette.textPrimary,
           fontWeight: FontWeight.w600,
-          fontSize: 14,
+          fontSize: 13.5,
         ),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: palette.primary,
-        textStyle: GoogleFonts.plusJakartaSans(
+        textStyle: AppTypography.ui(
+          color: palette.primary,
           fontWeight: FontWeight.w700,
           fontSize: 13.5,
         ),
@@ -275,10 +364,10 @@ ThemeData buildAppTheme(String themeKey) {
       color: palette.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: palette.border),
       ),
-      textStyle: GoogleFonts.plusJakartaSans(
+      textStyle: AppTypography.ui(
         color: palette.textPrimary,
         fontSize: 14,
         fontWeight: FontWeight.w500,

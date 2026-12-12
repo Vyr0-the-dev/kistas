@@ -3,22 +3,28 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'media_store_service.dart';
 
 class GeminiShareResult {
   const GeminiShareResult({
     required this.launchedGeminiDirectly,
     required this.usedSystemShareSheet,
     required this.promptCopied,
+    this.revealedInExplorer = false,
   });
 
   final bool launchedGeminiDirectly;
   final bool usedSystemShareSheet;
   final bool promptCopied;
+  final bool revealedInExplorer;
 }
 
 class GeminiShareService {
   static const MethodChannel _channel =
       MethodChannel('com.example.app/gemini_share');
+  static final Uri _geminiWebUri = Uri.parse('https://gemini.google.com/app');
 
   static Future<GeminiShareResult> sendPhotosAndPromptToGemini({
     required List<String> imagePaths,
@@ -26,8 +32,10 @@ class GeminiShareService {
     String? subject,
     bool forceSystemShareSheet = false,
   }) async {
-    final validPaths =
-        imagePaths.where((p) => p.trim().isNotEmpty).toList(growable: false);
+    final validPaths = imagePaths
+        .where((p) => p.trim().isNotEmpty)
+        .map(MediaStoreService.resolvePathSync)
+        .toList(growable: false);
     if (validPaths.isEmpty) {
       throw ArgumentError('Paylaşılacak fotoğraf bulunamadı.');
     }
@@ -41,6 +49,40 @@ class GeminiShareService {
       } catch (e) {
         debugPrint('GeminiShareService: Clipboard copy failed: $e');
       }
+    }
+
+    if (!kIsWeb && Platform.isWindows) {
+      var revealed = false;
+      final firstFile = File(validPaths.first);
+      if (await firstFile.exists()) {
+        try {
+          await Process.start(
+            'explorer.exe',
+            ['/select,${firstFile.path}'],
+            runInShell: false,
+          );
+          revealed = true;
+        } catch (e) {
+          debugPrint('GeminiShareService: Explorer reveal failed: $e');
+        }
+      }
+
+      var launchedWeb = false;
+      try {
+        launchedWeb = await launchUrl(
+          _geminiWebUri,
+          mode: LaunchMode.externalApplication,
+        );
+      } catch (e) {
+        debugPrint('GeminiShareService: Launch Gemini web failed: $e');
+      }
+
+      return GeminiShareResult(
+        launchedGeminiDirectly: launchedWeb,
+        usedSystemShareSheet: false,
+        promptCopied: promptCopied,
+        revealedInExplorer: revealed,
+      );
     }
 
     if (!forceSystemShareSheet && !kIsWeb && Platform.isAndroid) {

@@ -3,32 +3,35 @@ import 'package:flutter/material.dart';
 class AppColors {
   // --- Curated Modern Student Palettes ---
 
-  // 1. Ferah (Crisp Porcelain + Calm Deep Teal) - Varsayılan
+  // 1. Atölye Kâğıdı (Warm Paper + Forest Ink) - Varsayılan
   static const paper = AppPalette(
     key: 'paper',
-    name: 'Ferah',
-    subtitle: 'Sade açık & deniz yeşili',
+    name: 'Atölye Kâğıdı',
+    subtitle: 'Sıcak kâğıt & orman yeşili',
     brightness: Brightness.light,
-    background: Color(0xFFF5F7FA),
-    backgroundAlt: Color(0xFFEAEFF5),
+    background: Color(0xFFF6F3EC),
+    backgroundAlt: Color(0xFFEEE9DF),
     surface: Color(0xFFFFFFFF),
-    surfaceLight: Color(0xFFEEF2F7),
-    primary: Color(0xFF0F766E),
-    primaryLight: Color(0xFF14B8A6),
-    primaryDark: Color(0xFF115E59),
+    surfaceLight: Color(0xFFF1ECE2),
+    primary: Color(0xFF0E6251),
+    primaryLight: Color(0xFF177E69),
+    primaryDark: Color(0xFF0A4A3D),
     onPrimary: Color(0xFFFFFFFF),
     glass: Color(0xFFFFFFFF),
-    glassBorder: Color(0xFFE5EAF1),
-    border: Color(0xFFE5EAF1),
-    divider: Color(0xFFEDF1F6),
-    subtleFill: Color(0xFFF1F4F9),
-    cardShadow: Color(0x0A0F172A),
-    textPrimary: Color(0xFF0F172A),
-    textSecondary: Color(0xFF475569),
-    textMuted: Color(0xFF94A3B8),
-    success: Color(0xFF16A34A),
-    warning: Color(0xFFD97706),
-    danger: Color(0xFFDC2626),
+    glassBorder: Color(0xFFE3DDD1),
+    border: Color(0xFFE3DDD1),
+    divider: Color(0xFFEAE4D8),
+    subtleFill: Color(0xFFF1ECE2),
+    cardShadow: Color(0x00000000),
+    textPrimary: Color(0xFF1A1916),
+    textSecondary: Color(0xFF5D5952),
+    textMuted: Color(0xFF8A8479),
+    success: Color(0xFF0E6251),
+    warning: Color(0xFF9A6718),
+    danger: Color(0xFFB34736),
+    primarySoft: Color(0xFFE2F1ED),
+    warningSoft: Color(0xFFF7EEDB),
+    dangerSoft: Color(0xFFF8E7E4),
   );
 
   // 2. Saf Mavi (Crisp White + Clean Cobalt Blue)
@@ -87,32 +90,35 @@ class AppColors {
     danger: Color(0xFFDC2626),
   );
 
-  // 4. Gece (Crisp Charcoal Dark + Calm Teal)
+  // 4. Atölye Gece (Warm Ink Dark + Bright Forest Teal)
   static const night = AppPalette(
     key: 'night',
-    name: 'Gece',
-    subtitle: 'Koyu arduvaz & turkuaz',
+    name: 'Atölye Gece',
+    subtitle: 'Sıcak koyu & fildişi mürekkep',
     brightness: Brightness.dark,
-    background: Color(0xFF0D1117),
-    backgroundAlt: Color(0xFF090C10),
-    surface: Color(0xFF161B22),
-    surfaceLight: Color(0xFF21262D),
-    primary: Color(0xFF2DD4BF),
-    primaryLight: Color(0xFF5EEAD4),
-    primaryDark: Color(0xFF14B8A6),
-    onPrimary: Color(0xFF062420),
-    glass: Color(0xFF161B22),
-    glassBorder: Color(0xFF2B313B),
-    border: Color(0xFF2B313B),
-    divider: Color(0xFF242A33),
-    subtleFill: Color(0xFF1C2128),
+    background: Color(0xFF131210),
+    backgroundAlt: Color(0xFF1A1815),
+    surface: Color(0xFF1F1D1A),
+    surfaceLight: Color(0xFF282520),
+    primary: Color(0xFF42B8A0),
+    primaryLight: Color(0xFF66CEB9),
+    primaryDark: Color(0xFF2D9681),
+    onPrimary: Color(0xFF0E1815),
+    glass: Color(0xFF1F1D1A),
+    glassBorder: Color(0xFF2E2A24),
+    border: Color(0xFF2E2A24),
+    divider: Color(0xFF26231E),
+    subtleFill: Color(0xFF282520),
     cardShadow: Color(0x00000000),
-    textPrimary: Color(0xFFF0F6FC),
-    textSecondary: Color(0xFF8B949E),
-    textMuted: Color(0xFF6E7681),
-    success: Color(0xFF34D399),
-    warning: Color(0xFFFBBF24),
-    danger: Color(0xFFF87171),
+    textPrimary: Color(0xFFF3EFE6),
+    textSecondary: Color(0xFFA9A296),
+    textMuted: Color(0xFF787268),
+    success: Color(0xFF42B8A0),
+    warning: Color(0xFFDDA14A),
+    danger: Color(0xFFE07A67),
+    primarySoft: Color(0xFF19322C),
+    warningSoft: Color(0xFF322818),
+    dangerSoft: Color(0xFF35201C),
   );
 
   // 5. Gece Mavi (Deep Slate Dark + Soft Sky Blue)
@@ -267,7 +273,21 @@ class AppPalette {
     required this.success,
     required this.warning,
     required this.danger,
-  });
+    Color? primarySoft,
+    Color? warningSoft,
+    Color? dangerSoft,
+  })  : primarySoft = primarySoft ??
+            (brightness == Brightness.dark
+                ? const Color(0xFF19322C)
+                : const Color(0xFFE2F1ED)),
+        warningSoft = warningSoft ??
+            (brightness == Brightness.dark
+                ? const Color(0xFF322818)
+                : const Color(0xFFF7EEDB)),
+        dangerSoft = dangerSoft ??
+            (brightness == Brightness.dark
+                ? const Color(0xFF35201C)
+                : const Color(0xFFF8E7E4));
 
   final String key;
   final String name;
@@ -293,6 +313,9 @@ class AppPalette {
   final Color success;
   final Color warning;
   final Color danger;
+  final Color primarySoft;
+  final Color warningSoft;
+  final Color dangerSoft;
 
   bool get isDark => brightness == Brightness.dark;
 }
@@ -321,6 +344,9 @@ class AppColorsExtension extends ThemeExtension<AppColorsExtension> {
     required this.warning,
     required this.danger,
     required this.onPrimary,
+    required this.primarySoft,
+    required this.warningSoft,
+    required this.dangerSoft,
   });
 
   final Brightness brightness;
@@ -344,6 +370,9 @@ class AppColorsExtension extends ThemeExtension<AppColorsExtension> {
   final Color warning;
   final Color danger;
   final Color onPrimary;
+  final Color primarySoft;
+  final Color warningSoft;
+  final Color dangerSoft;
 
   bool get isDark => brightness == Brightness.dark;
 
@@ -370,6 +399,9 @@ class AppColorsExtension extends ThemeExtension<AppColorsExtension> {
       warning: palette.warning,
       danger: palette.danger,
       onPrimary: palette.onPrimary,
+      primarySoft: palette.primarySoft,
+      warningSoft: palette.warningSoft,
+      dangerSoft: palette.dangerSoft,
     );
   }
 
@@ -396,6 +428,9 @@ class AppColorsExtension extends ThemeExtension<AppColorsExtension> {
     Color? warning,
     Color? danger,
     Color? onPrimary,
+    Color? primarySoft,
+    Color? warningSoft,
+    Color? dangerSoft,
   }) {
     return AppColorsExtension(
       brightness: brightness ?? this.brightness,
@@ -419,6 +454,9 @@ class AppColorsExtension extends ThemeExtension<AppColorsExtension> {
       warning: warning ?? this.warning,
       danger: danger ?? this.danger,
       onPrimary: onPrimary ?? this.onPrimary,
+      primarySoft: primarySoft ?? this.primarySoft,
+      warningSoft: warningSoft ?? this.warningSoft,
+      dangerSoft: dangerSoft ?? this.dangerSoft,
     );
   }
 
@@ -447,6 +485,9 @@ class AppColorsExtension extends ThemeExtension<AppColorsExtension> {
       warning: Color.lerp(warning, other.warning, t)!,
       danger: Color.lerp(danger, other.danger, t)!,
       onPrimary: Color.lerp(onPrimary, other.onPrimary, t)!,
+      primarySoft: Color.lerp(primarySoft, other.primarySoft, t)!,
+      warningSoft: Color.lerp(warningSoft, other.warningSoft, t)!,
+      dangerSoft: Color.lerp(dangerSoft, other.dangerSoft, t)!,
     );
   }
 }

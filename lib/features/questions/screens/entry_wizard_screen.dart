@@ -3,22 +3,19 @@ import 'dart:math';
 import 'dart:ui'; // Add for FontFeature
 
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../../core/models/mock_exam.dart';
 import '../../../core/models/question_entry.dart';
 import '../../../core/models/topic_summary.dart';
 import '../../../core/repositories/app_repository.dart';
+import '../../../core/services/media_store_service.dart';
+import '../../../core/services/platform_media_picker.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ambient_background.dart';
 import '../../../core/widgets/full_screen_photo_viewer.dart';
 import '../../../core/widgets/in_app_notice.dart';
-import '../../analysis/screens/analysis_screen.dart';
 import '../../curriculum/screens/curriculum_hub_screen.dart';
 import '../../dashboard/screens/home_screen.dart';
-import '../../settings/screens/profile_screen.dart'; // Import ProfileScreen
-import 'topic_summaries_screen.dart'; // Import TopicSummariesScreen
 
 enum EntryType { question, mockExam }
 
@@ -84,7 +81,9 @@ class _EntryWizardScreenState extends State<EntryWizardScreen> {
   void initState() {
     super.initState();
     if (widget.initialImagePath != null) {
-      _selectedImages.add(File(widget.initialImagePath!));
+      _selectedImages.add(
+        File(MediaStoreService.resolvePathSync(widget.initialImagePath!)),
+      );
     }
     if (widget.preselectedTopic != null) {
       _selectedSubject = widget.preselectedTopic!.subject;
@@ -118,42 +117,19 @@ class _EntryWizardScreenState extends State<EntryWizardScreen> {
   }
 
   Future<void> _pickImage() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: AppColors.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.camera_alt_outlined, color: AppColors.of(context).textPrimary),
-              title: Text('Kameradan Çek', style: TextStyle(color: AppColors.of(context).textPrimary)),
-              onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
-            ),
-            ListTile(
-              leading: Icon(Icons.photo_library_outlined, color: AppColors.of(context).textPrimary),
-              title: Text('Galeriden Seç', style: TextStyle(color: AppColors.of(context).textPrimary)),
-              onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (source == null) return;
     try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(source: source);
-      if (picked != null) {
-        final dir = await getApplicationDocumentsDirectory();
-        final name = 'question_${DateTime.now().millisecondsSinceEpoch}_${_selectedImages.length}.jpg';
-        final savedImage = await File(picked.path).copy('${dir.path}/$name');
-        setState(() {
-          _selectedImages.add(savedImage);
-        });
-      }
+      final repo = AppRepositoryScope.of(context);
+      final refs = await PlatformMediaPicker.pickImages(
+        context,
+        allowMultiple: true,
+        mediaStore: repo.mediaStore,
+      );
+      if (refs.isEmpty || !mounted) return;
+      setState(() {
+        for (final ref in refs) {
+          _selectedImages.add(File(repo.resolveMediaPath(ref)));
+        }
+      });
     } catch (e) {
       _showSnack('Fotoğraf seçilemedi: $e');
     }
@@ -2199,32 +2175,5 @@ class _NoteField extends StatelessWidget {
         hintText: 'Not ekle (opsiyonel)',
       ),
     );
-  }
-}
-
-void _navigateFromNav(BuildContext context, int index) {
-  switch (index) {
-    case 0:
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => HomeScreen()),
-      );
-      return;
-    case 1:
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => TopicSummariesScreen()),
-      );
-      return;
-    case 2:
-      return;
-    case 3:
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => AnalysisScreen()),
-      );
-      return;
-    case 4:
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => ProfileScreen()),
-      );
-      return;
   }
 }

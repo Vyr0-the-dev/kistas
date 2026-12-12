@@ -15,16 +15,10 @@ import '../../../core/services/gemini_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ai_loading_dialog.dart';
 import '../../../core/widgets/ai_response_dialog.dart';
-import '../../../core/widgets/ambient_background.dart';
-import '../../../core/widgets/app_bottom_nav.dart';
 import '../../../core/widgets/delete_helpers.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../questions/screens/entry_wizard_screen.dart';
-import '../../questions/screens/quick_add_screen.dart';
-import '../../dashboard/screens/home_screen.dart';
-import '../../settings/screens/profile_screen.dart';
 import '../../questions/screens/topic_detail_screen.dart';
-import '../../questions/screens/topic_summaries_screen.dart';
 
 class AnalysisScreen extends StatefulWidget {
   const AnalysisScreen({super.key});
@@ -762,8 +756,6 @@ Future<void> _requestAiSummary(
 
   debugPrint('AnalizScreen: _requestAiSummary. Repo Model Değeri: "${repository.geminiModel.value}"');
 
-  final targets = repository.aiGoalTargets.value;
-  final cadence = repository.aiGoalCadence.value;
   final prompt = '''
 Sınav çalışması için mentor gibi özet ve aksiyon önerisi yaz.
 Veriler:
@@ -850,17 +842,10 @@ List<TopicProgress> weakTopics,
   
   debugPrint('AnalizScreen: _requestAiQuestionAnalysis. Repo Model Değeri: "${repository.geminiModel.value}"');
 
-  final targets = repository.aiGoalTargets.value;
-  final cadence = repository.aiGoalCadence.value;
   final weakLabel = weakTopics.isEmpty
       ? 'Henüz zayıf konu yok.'
       : weakTopics.map((e) => e.topic.title).take(3).join(', ');
 
-  final averageDaily = metrics.trend.isEmpty
-      ? 0
-      : (metrics.trend.fold<double>(0, (sum, value) => sum + value) /
-              metrics.trend.length)
-          .round();
   final avgMinutes = metrics.avgMinutesPerQuestion == 0
       ? '-'
       : _formatAverageMinutes(metrics.avgMinutesPerQuestion);
@@ -942,10 +927,6 @@ Future<void> _requestAiExamPrediction(
     _showSnack(context, 'Gemini anahtarını profilden ekle.');
     return;
   }
-
-  final weakLabel = weakTopics.isEmpty
-      ? 'Genel çalışma verileri yetersiz.'
-      : weakTopics.map((e) => "${e.topic.subject}: ${e.topic.title} (%${(e.accuracy*100).round()} başarı)").take(5).join(', ');
 
     final prompt = '''
 Sen bir Sınav Soru Avcısı ve mentörsün. Kullanıcının şu anki zayıf olduğu konular şunlar:
@@ -1096,7 +1077,7 @@ Bülteni Markdown formatında, paylaşılmaya uygun şık bir şekilde yaz.
       ),
     );
 
-      if (result.isNotEmpty) {
+      if (confirmShare == true && result.isNotEmpty) {
         await Share.share(result, subject: 'Haftalık Performans Bültenim');
       }
 
@@ -1357,17 +1338,6 @@ Future<void> _shareWeeklyReportImage(
     [XFile(file.path)],
     text: 'Kıstas haftalık rapor',
   );
-}
-
-String _cadenceLabel(String cadence) {
-  switch (cadence) {
-    case 'weekly':
-      return 'Haftalık';
-    case 'monthly':
-      return 'Aylık';
-    default:
-      return 'Günlük';
-  }
 }
 
 enum AnalysisMode { exams, questions }
@@ -2652,20 +2622,6 @@ class _WeeklyReportCard extends StatelessWidget {
   }
 }
 
-class _SubjectBar {
-  const _SubjectBar({
-    required this.subject,
-    required this.value,
-    required this.label,
-  });
-
-  final String subject;
-  final double value;
-  final String label;
-}
-
-
-
 class _ExamBranchStat {
   const _ExamBranchStat({
     required this.subject,
@@ -3188,7 +3144,6 @@ Future<void> _requestAiStrategy(
     return;
   }
   final lastExams = exams.take(5).toList();
-  final lastExam = lastExams.first;
   String statsText = lastExams.map((e) {
     return "- ${e.title}: ${e.totalNet} net, ${e.minutes} dk. Branşlar: ${e.subjectNets}";
   }).join('\n');

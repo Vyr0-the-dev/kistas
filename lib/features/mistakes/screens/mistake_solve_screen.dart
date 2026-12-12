@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:kistas/core/models/question_entry.dart';
 import 'package:kistas/core/models/starred_question.dart';
 import 'package:kistas/core/repositories/app_repository.dart';
+import 'package:kistas/core/services/media_store_service.dart';
 import 'package:kistas/core/theme/app_colors.dart';
 import 'package:kistas/core/widgets/delete_helpers.dart';
 import 'package:kistas/core/widgets/full_screen_photo_viewer.dart';
@@ -567,7 +568,7 @@ class _SolveQuestionCard extends StatelessWidget {
                       fit: StackFit.expand,
                       children: [
                         Image.file(
-                          File(item.primaryImagePath),
+                          File(MediaStoreService.resolvePathSync(item.primaryImagePath)),
                           fit: BoxFit.contain,
                           cacheWidth: 900,
                           errorBuilder: (_, _, _) => Center(

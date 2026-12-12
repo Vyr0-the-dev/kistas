@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -14,6 +15,7 @@ import '../../../core/models/question_entry.dart';
 import '../../../core/repositories/app_repository.dart';
 import '../../../core/services/gemini_client.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/sync/lan_sync_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ai_loading_dialog.dart';
 import '../../../core/widgets/delete_helpers.dart';
@@ -21,6 +23,7 @@ import '../../../core/widgets/glass_panel.dart';
 import '../../../core/widgets/in_app_notice.dart';
 import '../../curriculum/screens/curriculum_hub_screen.dart';
 import '../../schedule/screens/weekly_schedule_screen.dart';
+import '../../sync/screens/pc_sync_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -64,6 +67,85 @@ class _ProfileScreenState extends State<ProfileScreen> {
         children: [
           _buildBranding(context),
           const SizedBox(height: 16),
+          ValueListenableBuilder<int>(
+            valueListenable: repository.syncMeta.version,
+            builder: (context, _, _) {
+              final lanSync = AppRepositoryScope.syncOf(context);
+              return ValueListenableBuilder<LanSyncStatus>(
+                valueListenable: lanSync.status,
+                builder: (context, syncStatus, _) {
+                  final peer = repository.syncMeta.pairedPeer;
+                  final statusSubtitle = peer != null
+                      ? '${peer.deviceName} bağlı • Yerel Wi-Fi'
+                      : (syncStatus.isServerRunning
+                          ? 'Yerel sunucu açık • PIN ile eşleştir'
+                          : 'Aynı Wi-Fi\'da sıfır bulut iki yönlü eşitleme');
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: InkWell(
+                      onTap: () => Navigator.of(context, rootNavigator: true).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PcSyncScreen(),
+                        ),
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                      child: GlassPanel(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: AppColors.of(context).primarySoft,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(
+                                Icons.sync_rounded,
+                                color: AppColors.of(context).primary,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'PC ↔ Telefon Senkron',
+                                    style: TextStyle(
+                                      color: AppColors.of(context).textPrimary,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    statusSubtitle,
+                                    style: TextStyle(
+                                      color: AppColors.of(context).textSecondary,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: AppColors.of(context).textMuted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
           ValueListenableBuilder<int>(
             valueListenable: repository.dailyGoal,
             builder: (context, goal, _) {
@@ -249,15 +331,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
             icon: Icons.storage_outlined,
             children: [
               _ProfileAction(
-                title: 'Yedekleme Oluştur',
-                subtitle: 'JSON olarak dışa aktar',
+                title: 'Tam Yedek Oluştur (.kistas)',
+                subtitle: 'Kayıtlar ve soru fotoğrafları tek arşivde',
+                icon: Icons.archive_outlined,
+                onTap: () => _exportFullKistasBackup(context, repository),
+              ),
+              Divider(color: AppColors.of(context).divider, height: 16),
+              _ProfileAction(
+                title: 'JSON Yedek Oluştur',
+                subtitle: 'Yalnızca metin verilerini dışa aktar',
                 icon: Icons.cloud_upload_outlined,
                 onTap: () => _exportBackup(context, repository),
               ),
               Divider(color: AppColors.of(context).divider, height: 16),
               _ProfileAction(
-                title: 'Yedek Yükle',
-                subtitle: 'Dosyadan geri yükle',
+                title: 'Yedek Yükle (.kistas / .json)',
+                subtitle: 'Arşivden veya eski JSON dosyasından geri yükle',
                 icon: Icons.cloud_download_outlined,
                 onTap: () => _importBackup(context, repository),
               ),
@@ -1814,8 +1903,55 @@ class _ExamProfileRow extends StatelessWidget {
   }
 }
 
+Future<void> _exportFullKistasBackup(
+  BuildContext context,
+  AppRepository repository,
+) async {
+  try {
+    final bytes = await repository.exportKistasArchiveBytes();
+    final now = DateTime.now();
+    final stamp =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+    final fileName = 'kistas_yedek_$stamp.kistas';
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      final savePath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Kıstas Tam Yedeğini Kaydet',
+        fileName: fileName,
+        type: FileType.custom,
+        allowedExtensions: const ['kistas'],
+      );
+      if (savePath == null) return;
+      final normalizedPath =
+          savePath.toLowerCase().endsWith('.kistas') ? savePath : '$savePath.kistas';
+      await File(normalizedPath).writeAsBytes(bytes, flush: true);
+      if (context.mounted) {
+        _showSnack(context, 'Tam yedek kaydedildi: $normalizedPath');
+      }
+      return;
+    }
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/$fileName');
+    await file.writeAsBytes(bytes, flush: true);
+    await Share.shareXFiles([XFile(file.path)], text: 'Kıstas Tam Yedeği (.kistas)');
+  } catch (e) {
+    if (context.mounted) _showSnack(context, 'Yedek oluşturulamadı: $e');
+  }
+}
+
 Future<void> _exportBackup(BuildContext context, AppRepository repository) async {
   final data = repository.exportData();
+  if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    final savePath = await FilePicker.platform.saveFile(
+      dialogTitle: 'JSON Yedeğini Kaydet',
+      fileName: 'kistas_backup.json',
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+    );
+    if (savePath == null) return;
+    await File(savePath).writeAsString(data, flush: true);
+    if (context.mounted) _showSnack(context, 'JSON yedek kaydedildi.');
+    return;
+  }
   final dir = await getTemporaryDirectory();
   final file = File('${dir.path}/kistas_backup.json');
   await file.writeAsString(data);
@@ -1823,15 +1959,18 @@ Future<void> _exportBackup(BuildContext context, AppRepository repository) async
 }
 
 Future<void> _importBackup(BuildContext context, AppRepository repository) async {
-  final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['json']);
+  final result = await FilePicker.platform.pickFiles(
+    type: FileType.custom,
+    allowedExtensions: const ['kistas', 'json'],
+  );
   if (result == null) return;
   try {
     final file = File(result.files.single.path!);
-    final raw = await file.readAsString();
-    await repository.importData(raw);
+    final bytes = await file.readAsBytes();
+    await repository.importKistasArchiveBytes(bytes);
     if (context.mounted) _showSnack(context, 'Yedek yüklendi.');
-  } catch (_) {
-    if (context.mounted) _showSnack(context, 'Hata: Geçersiz yedek dosyası.');
+  } catch (e) {
+    if (context.mounted) _showSnack(context, 'Hata: Geçersiz yedek dosyası ($e).');
   }
 }
 

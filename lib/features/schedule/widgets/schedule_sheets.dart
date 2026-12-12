@@ -1,14 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/models/study_schedule_block.dart';
 import '../../../core/models/topic_summary.dart';
 import '../../../core/repositories/app_repository.dart';
+import '../../../core/services/media_store_service.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/services/platform_media_picker.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/delete_helpers.dart';
 import '../../../core/widgets/in_app_notice.dart';
@@ -87,49 +87,12 @@ void openScheduleImageGallery(
 }
 
 Future<String?> pickAndSaveSchedulePhoto(BuildContext context) async {
-  final source = await showModalBottomSheet<ImageSource>(
-    context: context,
-    backgroundColor: AppColors.of(context).surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (sheetContext) {
-      final colors = AppColors.of(sheetContext);
-      return SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.camera_alt_outlined, color: colors.textPrimary),
-              title: Text(
-                'Kameradan Çek',
-                style: TextStyle(color: colors.textPrimary),
-              ),
-              onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
-            ),
-            ListTile(
-              leading:
-                  Icon(Icons.photo_library_outlined, color: colors.textPrimary),
-              title: Text(
-                'Galeriden Seç',
-                style: TextStyle(color: colors.textPrimary),
-              ),
-              onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
-            ),
-          ],
-        ),
-      );
-    },
-  );
-  if (source == null) return null;
   try {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: source);
-    if (picked == null) return null;
-    final dir = await getApplicationDocumentsDirectory();
-    final name = 'schedule_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    final saved = await File(picked.path).copy('${dir.path}/$name');
-    return saved.path;
+    final repo = AppRepositoryScope.of(context);
+    return await PlatformMediaPicker.pickSingleImage(
+      context,
+      mediaStore: repo.mediaStore,
+    );
   } catch (e) {
     debugPrint('ScheduleSheets: Photo pick failed: $e');
     if (context.mounted) {
@@ -831,7 +794,7 @@ class _ScheduleBlockEditorSheetState extends State<_ScheduleBlockEditorSheet> {
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(12),
                             child: Image.file(
-                              File(path),
+                              File(MediaStoreService.resolvePathSync(path)),
                               width: 84,
                               height: 84,
                               fit: BoxFit.cover,
@@ -1014,7 +977,7 @@ class SchedulePhotoViewerScreen extends StatelessWidget {
               minScale: 0.8,
               maxScale: 4.0,
               child: Image.file(
-                File(imagePaths[index]),
+                File(MediaStoreService.resolvePathSync(imagePaths[index])),
                 fit: BoxFit.contain,
                 errorBuilder: (_, __, ___) => const Column(
                   mainAxisSize: MainAxisSize.min,

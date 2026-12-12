@@ -15,73 +15,52 @@ class AppBottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    return SafeArea(
-      top: false,
-      child: Stack(
-        alignment: Alignment.bottomCenter,
-        clipBehavior: Clip.none,
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-              border: Border(
-                top: BorderSide(color: colors.border),
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.border, width: 1)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 68,
+          child: Row(
+            children: [
+              _NavItem(
+                label: 'Panel',
+                icon: Icons.grid_view_rounded,
+                outlinedIcon: Icons.grid_view_outlined,
+                active: activeIndex == 0,
+                onTap: () => onSelect(0),
               ),
-              boxShadow: colors.isDark
-                  ? const []
-                  : [
-                      BoxShadow(
-                        color: colors.cardShadow,
-                        blurRadius: 20,
-                        offset: const Offset(0, -4),
-                      ),
-                    ],
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                _NavItem(
-                  label: 'Panel',
-                  icon: Icons.home_rounded,
-                  outlinedIcon: Icons.home_outlined,
-                  active: activeIndex == 0,
-                  onTap: () => onSelect(0),
-                ),
-                _NavItem(
-                  label: 'Konular',
-                  icon: Icons.menu_book_rounded,
-                  outlinedIcon: Icons.menu_book_outlined,
-                  active: activeIndex == 1,
-                  onTap: () => onSelect(1),
-                ),
-                const SizedBox(width: 64),
-                _NavItem(
-                  label: 'Analiz',
-                  icon: Icons.insights_rounded,
-                  outlinedIcon: Icons.insights_outlined,
-                  active: activeIndex == 3,
-                  onTap: () => onSelect(3),
-                ),
-                _NavItem(
-                  label: 'Profil',
-                  icon: Icons.person_rounded,
-                  outlinedIcon: Icons.person_outline_rounded,
-                  active: activeIndex == 4,
-                  onTap: () => onSelect(4),
-                ),
-              ],
-            ),
+              _NavItem(
+                label: 'Konular',
+                icon: Icons.menu_book_rounded,
+                outlinedIcon: Icons.menu_book_outlined,
+                active: activeIndex == 1,
+                onTap: () => onSelect(1),
+              ),
+              _CenterAction(
+                active: activeIndex == 2,
+                onTap: () => onSelect(2),
+              ),
+              _NavItem(
+                label: 'Analiz',
+                icon: Icons.show_chart_rounded,
+                outlinedIcon: Icons.show_chart_rounded,
+                active: activeIndex == 3,
+                onTap: () => onSelect(3),
+              ),
+              _NavItem(
+                label: 'Profil',
+                icon: Icons.person_rounded,
+                outlinedIcon: Icons.person_outline_rounded,
+                active: activeIndex == 4,
+                onTap: () => onSelect(4),
+              ),
+            ],
           ),
-          Positioned(
-            bottom: 12,
-            child: _CenterAction(
-              active: activeIndex == 2,
-              onTap: () => onSelect(2),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -107,30 +86,21 @@ class _NavItem extends StatelessWidget {
     final colors = AppColors.of(context);
     final color = active ? colors.primary : colors.textMuted;
     return Expanded(
-      child: GestureDetector(
+      child: InkWell(
         onTap: onTap,
-        behavior: HitTestBehavior.opaque,
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-              decoration: BoxDecoration(
-                color: active
-                    ? colors.primary.withValues(alpha: colors.isDark ? 0.18 : 0.12)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(
-                active ? icon : outlinedIcon,
-                color: color,
-                size: 22,
-              ),
+            Icon(
+              active ? icon : outlinedIcon,
+              color: color,
+              size: 22,
             ),
             const SizedBox(height: 3),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: color,
                     fontWeight: active ? FontWeight.w700 : FontWeight.w500,
@@ -152,45 +122,39 @@ class _CenterAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: colors.primary,
-              border: Border.all(
-                color: colors.surface,
-                width: 3.5,
+    final buttonBg = active ? colors.primary : colors.textPrimary;
+    final buttonFg = active ? colors.onPrimary : colors.background;
+
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: buttonBg,
+                borderRadius: BorderRadius.circular(14),
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: colors.primary.withValues(alpha: colors.isDark ? 0.35 : 0.28),
-                  blurRadius: 16,
-                  offset: const Offset(0, 5),
-                ),
-              ],
+              child: Icon(
+                Icons.add_rounded,
+                size: 24,
+                color: buttonFg,
+              ),
             ),
-            child: Icon(
-              Icons.add_rounded,
-              size: 28,
-              color: colors.onPrimary,
+            const SizedBox(height: 2),
+            Text(
+              'Ekle',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontSize: 10,
+                    color: active ? colors.primary : colors.textMuted,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                  ),
             ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            'Ekle',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: active ? colors.primary : colors.textMuted,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

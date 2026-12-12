@@ -9,16 +9,12 @@ import '../../../core/repositories/app_repository.dart';
 import '../../../core/services/gemini_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ai_loading_dialog.dart';
-import '../../../core/widgets/ambient_background.dart';
-import '../../../core/widgets/app_bottom_nav.dart';
 import '../../../core/widgets/delete_helpers.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../../core/widgets/in_app_notice.dart';
 import '../../analysis/screens/analysis_screen.dart';
 import 'entry_wizard_screen.dart';
-import '../../dashboard/screens/home_screen.dart';
 import 'topic_detail_screen.dart';
-import 'topic_summaries_screen.dart';
 
 class QuickAddScreen extends StatelessWidget {
   const QuickAddScreen({super.key});

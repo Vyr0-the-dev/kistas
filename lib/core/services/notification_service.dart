@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -16,7 +18,11 @@ class NotificationService {
   static const int focusEndId = 7020;
   static const int mistakeReminderId = 7030;
 
+  static bool get _isSupported =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
   static Future<void> init() async {
+    if (!_isSupported) return;
     const androidSettings = AndroidInitializationSettings('notification_icon');
     const initSettings = InitializationSettings(android: androidSettings);
     await _plugin.initialize(
@@ -43,7 +49,7 @@ class NotificationService {
   }
 
   static Future<bool> requestExactAlarmPermission() async {
-    if (kIsWeb) return false;
+    if (!_isSupported || !Platform.isAndroid) return false;
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     if (android == null) return false;
@@ -52,6 +58,7 @@ class NotificationService {
   }
 
   static Future<void> scheduleDailyReminder(String time) async {
+    if (!_isSupported) return;
     final parts = time.split(':');
     if (parts.length != 2) return;
     
@@ -77,6 +84,7 @@ class NotificationService {
   }
 
   static Future<void> cancelReminder() async {
+    if (!_isSupported) return;
     await _plugin.cancel(reminderId);
   }
 
@@ -85,6 +93,7 @@ class NotificationService {
     required int weekday,
     required String body,
   }) async {
+    if (!_isSupported) return;
     final parts = time.split(':');
     if (parts.length != 2) return;
     
@@ -113,10 +122,12 @@ class NotificationService {
   }
 
   static Future<void> cancelWeeklyPlan() async {
+    if (!_isSupported) return;
     await _plugin.cancel(weeklyPlanId);
   }
 
   static Future<void> scheduleMistakeReminder() async {
+    if (!_isSupported) return;
     final now = tz.TZDateTime.now(tz.local);
     // Schedule for every Sunday at 18:00
     var scheduled = tz.TZDateTime(tz.local, now.year, now.month, now.day, 18, 0);
@@ -142,6 +153,7 @@ class NotificationService {
   }
 
   static Future<void> scheduleFocusEnd(int seconds) async {
+    if (!_isSupported) return;
     final scheduled = tz.TZDateTime.now(tz.local).add(Duration(seconds: seconds));
     
     final details = NotificationDetails(
@@ -188,6 +200,7 @@ class NotificationService {
   }
 
   static Future<void> cancelFocusEnd() async {
+    if (!_isSupported) return;
     try {
       await _plugin.cancel(focusEndId);
     } catch (e) {
@@ -196,6 +209,7 @@ class NotificationService {
   }
 
   static Future<void> showReminderNow(String message) async {
+    if (!_isSupported) return;
     await _plugin.show(
       reminderId + 1,
       'Günlük Hedef Hatırlatma',
@@ -214,6 +228,7 @@ class NotificationService {
   }
 
   static Future<void> showFocusEndNotification() async {
+    if (!_isSupported) return;
     await _plugin.show(
       focusEndId,
       'Odak Süresi Bitti',
@@ -245,6 +260,7 @@ class NotificationService {
     required String body,
     required DateTime dateTime,
   }) async {
+    if (!_isSupported) return;
     final scheduled = tz.TZDateTime.from(dateTime, tz.local);
     final details = NotificationDetails(
       android: AndroidNotificationDetails(

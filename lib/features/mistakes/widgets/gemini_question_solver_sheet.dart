@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/services/gemini_share_service.dart';
+import '../../../core/services/media_store_service.dart';
 import '../../../core/services/question_prompt_builder.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/subject_colors.dart';
@@ -122,8 +123,9 @@ class _GeminiQuestionSolverSheetState
     try {
       final existingPaths = <String>[];
       for (final path in _selectedPaths) {
-        if (await File(path).exists()) {
-          existingPaths.add(path);
+        final resolved = MediaStoreService.resolvePathSync(path);
+        if (await File(resolved).exists()) {
+          existingPaths.add(resolved);
         }
       }
       if (existingPaths.isEmpty) {
@@ -211,7 +213,7 @@ class _GeminiQuestionSolverSheetState
                             width: 60,
                             height: 60,
                             child: Image.file(
-                              File(widget.imagePath),
+                              File(MediaStoreService.resolvePathSync(widget.imagePath)),
                               fit: BoxFit.cover,
                               cacheWidth: 200,
                               errorBuilder: (_, _, _) => Container(
